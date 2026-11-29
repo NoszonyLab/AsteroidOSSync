@@ -1,0 +1,58 @@
+/*
+ * AsteroidOSSync
+ * Copyright (c) 2026 AsteroidOS
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
+
+package org.asteroidos.sync.internet;
+
+import android.bluetooth.BluetoothSocket;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+
+/** A connected L2CAP channel to the watch */
+public class L2capTransport implements Transport {
+    private final BluetoothSocket mSocket;
+    private final InputStream mIn;
+    private final OutputStream mOut;
+
+    public L2capTransport(BluetoothSocket socket) throws IOException {
+        mSocket = socket;
+        mIn = socket.getInputStream();
+        mOut = socket.getOutputStream();
+    }
+
+    @Override
+    public int read(byte[] buf) throws IOException {
+        return mIn.read(buf);
+    }
+
+    @Override
+    public void write(byte[] data) throws IOException {
+        mOut.write(data);
+    }
+
+    @Override
+    public int mtu() {
+        return mSocket.getMaxTransmitPacketSize();
+    }
+
+    @Override
+    public void close() throws IOException {
+        mSocket.close();
+    }
+}

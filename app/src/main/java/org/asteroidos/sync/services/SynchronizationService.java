@@ -54,6 +54,7 @@ import org.asteroidos.sync.asteroid.IAsteroidDevice;
 import org.asteroidos.sync.connectivity.IConnectivityService;
 import org.asteroidos.sync.connectivity.IService;
 import org.asteroidos.sync.connectivity.IServiceCallback;
+import org.asteroidos.sync.connectivity.InternetService;
 import org.asteroidos.sync.connectivity.MediaService;
 import org.asteroidos.sync.connectivity.NotificationService;
 import org.asteroidos.sync.connectivity.ScreenshotService;
@@ -396,6 +397,7 @@ public class SynchronizationService extends Service implements IAsteroidDevice, 
             registerBleService(new WeatherService(getApplicationContext(), this));
             registerBleService(new ScreenshotService(getApplicationContext(), this));
             registerBleService(new TimeService(getApplicationContext(), this));
+            registerBleService(new InternetService(getApplicationContext(), this));
         }
 
         ContextCompat.registerReceiver(this, mBtStateReceiver,

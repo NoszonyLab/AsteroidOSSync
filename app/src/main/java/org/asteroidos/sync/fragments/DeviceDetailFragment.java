@@ -42,6 +42,7 @@ import com.google.android.material.floatingactionbutton.FloatingActionButton;
 
 import org.asteroidos.sync.R;
 import org.asteroidos.sync.asteroid.IAsteroidDevice;
+import org.asteroidos.sync.connectivity.InternetService;
 import org.asteroidos.sync.connectivity.SilentModeService;
 import org.asteroidos.sync.connectivity.TimeService;
 import org.asteroidos.sync.services.PhoneStateReceiver;
@@ -56,6 +57,7 @@ public class DeviceDetailFragment extends Fragment {
     private SharedPreferences mTimeSyncSettings;
     private SharedPreferences mSilenceModeSettings;
     private SharedPreferences mCallStateSettings;
+    private SharedPreferences mInternetSettings;
 
     private FloatingActionButton mFab;
 
@@ -163,6 +165,17 @@ public class DeviceDetailFragment extends Fragment {
             editor.putBoolean(PhoneStateReceiver.PREF_SEND_CALL_STATE, isChecked);
             editor.apply();
         });
+
+        mInternetSettings = requireActivity().getSharedPreferences(InternetService.PREFS_NAME, Context.MODE_PRIVATE);
+        CheckBox mInternetCheckBox = view.findViewById(R.id.InternetCheckBox);
+        mInternetCheckBox.setChecked(mInternetSettings.getBoolean(InternetService.PREF_ENABLED, InternetService.PREF_ENABLED_DEFAULT));
+        mInternetCheckBox.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            SharedPreferences.Editor editor = mInternetSettings.edit();
+            editor.putBoolean(InternetService.PREF_ENABLED, isChecked);
+            editor.apply();
+        });
+        if (!InternetService.isSupported())
+            view.findViewById(R.id.card_view_internet).setVisibility(View.GONE);
 
         setStatus(mStatus);
     }

@@ -68,6 +68,8 @@
     <string name="intro_phonestateslide_subtitle">Pokazuj polączenia przychodzące.</string>
     <string name="intro_slideandroidgo_subtitle">Android Go nie jest obsługiwany, ponieważ nie zezwala na dostęp do powiadomień i ogranicza procesy w tle. Obejściem problemu dla użytkowników z dostępem do uprawnień root jest ustawienie flagi „ro.config.low_ram” w pliku build.prop na wartość „false”.</string>
     <string name="intro_slideandroidgo_title">Android Go</string>
+    <string name="share_internet">Udostępniaj połączenie z internetem</string>
+    <string name="internet_icon">Ikona internetu</string>
     <string name="set_owm_api_key">Ustaw własny klucz API OWM</string>
     <string name="OWM_API_KEY">Klucz API OWM</string>
     <string name="apply">Zastosuj</string>

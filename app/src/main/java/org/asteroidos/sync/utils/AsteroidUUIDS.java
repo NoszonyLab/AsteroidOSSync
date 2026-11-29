@@ -29,6 +29,10 @@ public class AsteroidUUIDS {
     public static final UUID BATTERY_SERVICE_UUID       = UUID.fromString("0000180F-0000-1000-8000-00805F9B34FB");
     public static final UUID BATTERY_UUID               = UUID.fromString("00002A19-0000-1000-8000-00805F9B34FB");
 
+    // InternetService
+    public static final UUID INTERNET_SERVICE_UUID      = UUID.fromString("00004071-0000-0000-0000-00A57E401D05");
+    public static final UUID INTERNET_PSM_CHAR          = UUID.fromString("00004001-0000-0000-0000-00A57E401D05");
+
     // Time
     public static final UUID TIME_SERVICE_UUID          = UUID.fromString("00005071-0000-0000-0000-00A57E401D05");
     public static final UUID TIME_SET_CHAR              = UUID.fromString("00005001-0000-0000-0000-00A57E401D05");
