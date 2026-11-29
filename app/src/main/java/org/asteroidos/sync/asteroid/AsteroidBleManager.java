@@ -39,6 +39,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 import no.nordicsemi.android.ble.BleManager;
+import no.nordicsemi.android.ble.ConnectionPriorityRequest;
 import no.nordicsemi.android.ble.data.Data;
 import no.nordicsemi.android.ble.data.DataSplitter;
 
@@ -79,12 +80,14 @@ public class AsteroidBleManager extends BleManager {
     final ArrayList<BluetoothGattService> mGattServices;
     public final HashMap<UUID, IServiceCallback> recvCallbacks;
     public HashMap<UUID, BluetoothGattCharacteristic> sendingCharacteristics;
+    private final HashMap<UUID, BluetoothGattCharacteristic> mReceivingCharacteristics;
 
     public AsteroidBleManager(@NonNull final Context context, SynchronizationService syncService) {
         super(context);
         mSynchronizationService = syncService;
         mGattServices = new ArrayList<>();
         recvCallbacks = new HashMap<>();
+        mReceivingCharacteristics = new HashMap<>();
     }
 
     public final void send(UUID characteristic, byte[] data) {
@@ -98,6 +101,17 @@ public class AsteroidBleManager extends BleManager {
         writeCharacteristic(gattCharacteristic, data, gattCharacteristic.getWriteType()).split(CAPPED_SPLITTER).enqueue();
     }
 
+    public final void read(UUID characteristic, IServiceCallback callback) {
+        BluetoothGattCharacteristic c = mReceivingCharacteristics.get(characteristic);
+        if (c != null)
+            readCharacteristic(c).with((device, data) -> callback.call(data.getValue())).enqueue();
+    }
+
+    public final void requestHighPriority(boolean high) {
+        requestConnectionPriority(high ? ConnectionPriorityRequest.CONNECTION_PRIORITY_HIGH
+                : ConnectionPriorityRequest.CONNECTION_PRIORITY_BALANCED).enqueue();
+    }
+
     @NonNull
     @Override
     protected final BleManagerGattCallback getGattCallback() {
@@ -107,6 +121,7 @@ public class AsteroidBleManager extends BleManager {
                 mSynchronizationService.unsyncServices();
                 batteryCharacteristic = null;
                 mGattServices.clear();
+                mReceivingCharacteristics.clear();
                 if (sendingCharacteristics != null)
                     sendingCharacteristics.clear();
             }
@@ -165,6 +180,8 @@ public class AsteroidBleManager extends BleManager {
                 service.getCharacteristicUUIDs().forEach((uuid, direction) -> {
                     if (direction == IConnectivityService.Direction.TO_WATCH)
                         sendUuids.add(uuid);
+                    else
+                        mReceivingCharacteristics.put(uuid, bluetoothGattService.getCharacteristic(uuid));
                 });
                 Log.d(TAG, "UUID " + sendUuids);
 

@@ -18,6 +18,8 @@
 
 package org.asteroidos.sync.asteroid;
 
+import android.bluetooth.BluetoothDevice;
+
 import org.asteroidos.sync.connectivity.IConnectivityService;
 import org.asteroidos.sync.connectivity.IServiceCallback;
 
@@ -38,7 +40,14 @@ public interface IAsteroidDevice {
 
     ConnectionState getConnectionState();
 
+    /** The connected watch; null until it can be talked to */
+    BluetoothDevice getBluetoothDevice();
+
     void send(UUID characteristic, byte[] data, IConnectivityService service);
+    /** Reads a FROM_WATCH characteristic; nothing is called if the watch does not have it */
+    void read(UUID characteristic, IServiceCallback callback);
+    /** A short connection interval while something is transferred */
+    void requestHighPriority(boolean high);
     void registerBleService(IConnectivityService service);
     void unregisterBleService(UUID serviceUUID);
     void registerCallback(UUID characteristicUUID, IServiceCallback callback);

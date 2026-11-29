@@ -265,6 +265,21 @@ public class SynchronizationService extends Service implements IAsteroidDevice, 
     }
 
     @Override
+    public final BluetoothDevice getBluetoothDevice() {
+        return mBleMngr != null && mBleMngr.isReady() ? mBleMngr.getBluetoothDevice() : null;
+    }
+
+    @Override
+    public final void read(UUID characteristic, IServiceCallback callback) {
+        mBleMngr.read(characteristic, callback);
+    }
+
+    @Override
+    public final void requestHighPriority(boolean high) {
+        if (mBleMngr.isReady()) mBleMngr.requestHighPriority(high);
+    }
+
+    @Override
     public final void registerBleService(IConnectivityService service) {
         bleServices.put(service.getServiceUUID(), service);
         Log.d(TAG, "BLE Service registered: " + service.getServiceUUID());
