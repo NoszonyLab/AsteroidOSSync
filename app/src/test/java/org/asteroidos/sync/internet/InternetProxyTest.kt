@@ -280,6 +280,108 @@ class InternetProxyTest {
         expect(RESET)
     }
 
+    /** A proxy of its own, and how it ended */
+    private fun endOf(transport: Transport, whenQuiet: () -> Unit = {}): LinkedBlockingQueue<Throwable> {
+        val causes = LinkedBlockingQueue<Throwable>()
+        InternetProxy(transport, uplink, policy, null, object : InternetProxy.Listener {
+            override fun onOnline() {}
+
+            override fun onActive(active: Boolean) {
+                if (!active) whenQuiet()
+            }
+
+            override fun onEnded(cause: Throwable?) {
+                causes.add(cause ?: IOException("stopped"))
+            }
+        }).start()
+        return causes
+    }
+
+    /** Sockets of some phones throw more than they should */
+    @Test
+    fun transportThrows() {
+        val read = endOf(object : Transport {
+            override fun read(buf: ByteArray) = throw NullPointerException("read")
+
+            override fun write(data: ByteArray) {}
+
+            override fun mtu() = 2048
+
+            override fun close() {}
+        })
+        val forever = CountDownLatch(1)
+        val write = endOf(object : Transport {
+            override fun read(buf: ByteArray): Int {
+                forever.await()
+                return -1
+            }
+
+            override fun write(data: ByteArray) = throw NullPointerException("write")
+
+            override fun mtu() = 2048
+
+            override fun close() = forever.countDown()
+        })
+        assertEquals("read", read.poll(5, TimeUnit.SECONDS)?.message)
+        assertEquals("write", write.poll(5, TimeUnit.SECONDS)?.message)
+    }
+
+    /** Whoever is told at the end and throws does not keep the others from being told */
+    @Test
+    fun listenerThrows() {
+        val records = Watch()
+        val toPhone = PipedOutputStream()
+        val input = PipedInputStream(toPhone, 1 shl 16)
+        val closed = CountDownLatch(1)
+        val ended = endOf(object : Transport {
+            override fun read(buf: ByteArray) = input.read(buf)
+
+            override fun write(data: ByteArray) {}
+
+            override fun mtu() = 2048
+
+            override fun close() = closed.countDown()
+        }) { throw IllegalStateException("listener") }
+        toPhone.write(records.hello(65536, 32).record())
+        toPhone.write(records.frame(DNS, 1, *ByteArray(30)).record())
+        // the end in the middle of a transfer
+        toPhone.write(records.frame(0x50, 0).record())
+        toPhone.flush()
+        assertEquals("unknown frame", ended.poll(5, TimeUnit.SECONDS)?.message)
+        assertTrue(closed.await(5, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun closeThrows() {
+        val ended = endOf(object : Transport {
+            override fun read(buf: ByteArray) = throw IOException("gone")
+
+            override fun write(data: ByteArray) {}
+
+            override fun mtu() = 2048
+
+            override fun close() = throw NullPointerException("close")
+        })
+        assertEquals("gone", ended.poll(5, TimeUnit.SECONDS)?.message)
+    }
+
+    /** A result that throws while everything is closed; the sockets are closed all the same */
+    @Test
+    fun resultThrows() {
+        val s = connect(1)
+        proxy.speed(true, 1000) { _, _ -> throw IllegalStateException("result") }
+        expect(OPEN)
+        proxy.stop()
+        assertTrue(ended.await(5, TimeUnit.SECONDS))
+        s.soTimeout = 5000
+        try {
+            assertEquals(-1, s.getInputStream().read())
+        } catch (_: SocketException) {
+            // reset
+        }
+        assertEquals("result", cause?.message)
+    }
+
     /** Servers are told when the link to the watch breaks */
     @Test
     fun linkDrops() {

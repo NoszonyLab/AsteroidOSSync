@@ -60,7 +60,7 @@ internal class InternetProxy(
         /** What a transfer waits or has waited for */
         fun onStats(text: String) {}
 
-        /** Last call; null after stop() */
+        /** Last call; null after stop(), unless somebody who was told threw something */
         fun onEnded(cause: Throwable?)
     }
 
@@ -165,6 +165,8 @@ internal class InternetProxy(
                 }
             } catch (e: IOException) {
                 fail(e)
+            } catch (e: RuntimeException) {
+                fail(e)
             } catch (_: InterruptedException) {
             }
         }
@@ -182,6 +184,8 @@ internal class InternetProxy(
                     selector.wakeup()
                 }
             } catch (e: IOException) {
+                fail(e)
+            } catch (e: RuntimeException) {
                 fail(e)
             } catch (_: InterruptedException) {
             }
@@ -224,15 +228,24 @@ internal class InternetProxy(
         } catch (e: RuntimeException) {
             stop(e)
         }
-        mux.shutdown(LINK)
+        ending { mux.shutdown(LINK) }
         for (key in selector.keys()) closeQuietly(key.channel())
         closeFast()
         over = true
         closeAccepted()
         closeQuietly(selector)
         pipe.close()
-        if (active) listener.onActive(false)
+        if (active) ending { listener.onActive(false) }
         listener.onEnded(cause)
+    }
+
+    /** What those who are told throw does not keep the rest from ending */
+    private inline fun ending(tell: () -> Unit) {
+        try {
+            tell()
+        } catch (e: RuntimeException) {
+            if (cause == null) cause = e
+        }
     }
 
     private fun step() {
@@ -887,6 +900,7 @@ internal class InternetProxy(
             try {
                 c.close()
             } catch (_: IOException) {
+            } catch (_: RuntimeException) {
             }
         }
 
