@@ -137,8 +137,10 @@ class InternetService(private val ctx: Context, private val device: IAsteroidDev
 
     private fun setActive(of: Link, active: Boolean) {
         if (of !== link && active) return
-        if (active) wakeLock.acquire(WAKE_MAX_MS) else if (wakeLock.isHeld) wakeLock.release()
         of.active = active
+        // the end of an old one can come when the new one has something to do
+        if (of !== link && link?.active == true) return
+        if (active) wakeLock.acquire(WAKE_MAX_MS) else if (wakeLock.isHeld) wakeLock.release()
         device.requestHighPriority(active && !of.fast)
     }
 

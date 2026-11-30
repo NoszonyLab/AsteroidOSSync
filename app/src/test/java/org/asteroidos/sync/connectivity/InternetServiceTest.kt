@@ -26,8 +26,11 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.os.Looper
 import org.asteroidos.sync.asteroid.IAsteroidDevice
+import org.asteroidos.sync.internet.DNS
+import org.asteroidos.sync.internet.Watch
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -41,6 +44,7 @@ import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowBluetoothDevice
 import org.robolectric.shadows.ShadowBluetoothSocket
+import org.robolectric.shadows.ShadowPowerManager
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -75,6 +79,7 @@ class InternetServiceTest {
         @Volatile var connectError: RuntimeException? = null
         @Volatile var streamError: IOException? = null
         @Volatile var closed = false
+        var hold: CountDownLatch? = null
 
         @Implementation
         override fun connect() {
@@ -95,6 +100,7 @@ class InternetServiceTest {
 
         @Implementation
         override fun close() {
+            hold?.await(10, TimeUnit.SECONDS)
             closed = true
             toPhone.close()
         }
@@ -102,6 +108,7 @@ class InternetServiceTest {
 
     private val app = RuntimeEnvironment.getApplication()
     private val connectivity = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    private val priority = CopyOnWriteArrayList<Boolean>()
     private val uncaught = CopyOnWriteArrayList<Throwable>()
     private val before = Thread.getDefaultUncaughtExceptionHandler()
     private lateinit var told: IServiceCallback
@@ -113,6 +120,7 @@ class InternetServiceTest {
                 shadowOf(it).setBondState(BluetoothDevice.BOND_BONDED)
             }
             "registerCallback" -> null.also { told = args[1] as IServiceCallback }
+            "requestHighPriority" -> null.also { priority.add(args.last() as Boolean) }
             else -> null
         }
     } as IAsteroidDevice
@@ -130,6 +138,7 @@ class InternetServiceTest {
 
     @After
     fun stop() {
+        for (s in sockets) s.hold?.countDown()
         service.unsync()
         until { sockets.all { it.closed } }
         Thread.setDefaultUncaughtExceptionHandler(before)
@@ -155,6 +164,29 @@ class InternetServiceTest {
     }
 
     private fun callbacks() = shadowOf(connectivity).networkCallbacks
+
+    /** The watch's side of a channel */
+    private inner class Link(private val socket: Socket) {
+        private val records = Watch()
+
+        init {
+            records.hello(65536, 32)
+            send()
+        }
+
+        fun send() = synchronized(socket) {
+            socket.toPhone.write(records.record())
+            socket.toPhone.flush()
+        }
+
+        /** Something that counts as traffic */
+        fun ask(size: Int = 30) {
+            records.frame(DNS, 1, *ByteArray(size))
+            send()
+        }
+    }
+
+    private fun isAwake() = ShadowPowerManager.getLatestWakeLock().isHeld
 
     /** What could not be begun leaves nothing behind */
     @Test
@@ -191,6 +223,48 @@ class InternetServiceTest {
         assertEquals(emptyList<Throwable>(), uncaught)
         onSocket = {}
         until(500) { sockets.size == 2 && callbacks().size == 1 }
+    }
+
+    /** The end of the old link comes when the new one already transfers something */
+    @Test
+    fun lateEnd() {
+        val hold = CountDownLatch(1)
+        onSocket = { if (sockets.size == 1) it.hold = hold }
+        psm(1)
+        until { callbacks().size == 1 }
+        Link(sockets[0]).ask()
+        until { isAwake() }
+        psm(2)
+        until { sockets.size == 2 && callbacks().size == 2 }
+        Link(sockets[1]).ask()
+        until { priority.size == 2 }
+        hold.countDown()
+        until { callbacks().size == 1 }
+        idle()
+        assertTrue(isAwake())
+        assertEquals(listOf(true, true), priority)
+        // the last one lets go
+        psm(0)
+        until { callbacks().isEmpty() }
+        idle()
+        assertFalse(isAwake())
+        assertFalse(priority.last())
+    }
+
+    /** Nothing is transferred by the new link, so the old one lets go */
+    @Test
+    fun lateEndOfTheOnlyOne() {
+        val hold = CountDownLatch(1)
+        onSocket = { if (sockets.size == 1) it.hold = hold }
+        psm(1)
+        until { callbacks().size == 1 }
+        Link(sockets[0]).ask()
+        until { isAwake() }
+        psm(2)
+        until { callbacks().size == 2 }
+        hold.countDown()
+        until { callbacks().size == 1 && !isAwake() }
+        assertEquals(listOf(true, false), priority)
     }
 
     companion object {
