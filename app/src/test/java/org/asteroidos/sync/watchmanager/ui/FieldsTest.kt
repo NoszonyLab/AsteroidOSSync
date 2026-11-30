@@ -30,13 +30,16 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
@@ -204,7 +207,7 @@ class FieldsTest {
     @Test
     fun unknownPagesAreShownAndEmptyOnesNot() {
         compose.setContent { SyncTheme(dynamic = false) { SettingsScreen(sampleSchema, 16.dp) {} } }
-        compose.onNodeWithText("Gestures").assertExists()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Gestures"))
         compose.onAllNodesWithText("Nothing that is known").assertCountIs(0)
     }
 

@@ -43,6 +43,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -59,6 +60,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.asteroidos.sync.R
 import org.asteroidos.sync.ui.BigButton
+import org.asteroidos.sync.ui.rememberLast
 import org.asteroidos.sync.watchmanager.android.Pictures
 import org.asteroidos.sync.watchmanager.android.WatchManager
 import org.asteroidos.sync.watchmanager.model.Crop
@@ -164,31 +166,53 @@ fun FacesTab(bottomSpace: Dp) {
 fun SettingsTab(bottomSpace: Dp, onPicture: () -> Unit, onFaces: () -> Unit) {
     val manager = manager()
     val schema by manager.settings.schema.collectAsState()
+    val hasFiles by manager.hasFiles.collectAsState()
+    val state by manager.wallpapers.state.collectAsState()
+    val send: (@Composable () -> Unit)? = if (!hasFiles) null else {
+        { WallpaperSend(state, manager.wallpapers::cancel, manager.wallpapers::dismiss, onPicture) }
+    }
+    WithFailures(manager, bottomSpace) {
+        SettingsPages(schema, bottomSpace, manager.settings::refresh, send, onFaces) { onPick -> remember(manager, onPick) { ManagerHost(manager, onPick) } }
+    }
+}
+
+/** The list of the pages, the pages, and the pictures to choose from; [send] is what a wallpaper can be sent with */
+@Composable
+fun SettingsPages(
+    schema: Schema?,
+    bottomSpace: Dp,
+    onRefresh: () -> Unit,
+    send: (@Composable () -> Unit)?,
+    onFaces: () -> Unit,
+    rememberHost: @Composable ((Schema.Field) -> Unit) -> FieldHost,
+) {
     var pageId by rememberSaveable { mutableStateOf<String?>(null) }
     var picking by rememberSaveable { mutableStateOf<String?>(null) }
-    val host = remember(manager, onFaces) { ManagerHost(manager) { if (it.key == FACE) onFaces() else picking = it.key } }
-    val page = schema?.pages?.find { it.id == pageId }
-    val field = picking?.let { schema?.field(it) }
-    BackHandler(page != null) { if (field != null) picking = null else pageId = null }
-    LaunchedEffect(pageId) { if (pageId in moving) manager.settings.refresh() }
-    WithFailures(manager, bottomSpace) {
-        val type = field?.type as? Schema.FieldType.Item
-        val all = schema
-        when {
-            page == null || all == null -> SettingsScreen(all, bottomSpace) { pageId = it }
-            field == null || type == null -> SettingsPageScreen(page, all, host, bottomSpace) { pageId = null }
-            else -> {
-                val items by host.collect(type.list)
-                val hasFiles by manager.hasFiles.collectAsState()
-                val state by manager.wallpapers.state.collectAsState()
-                PicturesScreen(
-                    field.title, type.list, items, field.value as? String, host, bottomSpace, { picking = null },
-                    all.canSet(field), rememberPick(field, host),
-                    if (field.key != Wallpapers.KEY || !hasFiles || !all.canSet(field)) null else {
-                        { WallpaperSend(state, manager.wallpapers::cancel, manager.wallpapers::dismiss, onPicture) }
-                    },
-                )
-            }
+    val currentOnFaces by rememberUpdatedState(onFaces)
+    val host = rememberHost(remember { { if (it.key == FACE) currentOnFaces() else picking = it.key } })
+    // Without a description for a moment, what there was stays
+    val known = rememberLast(schema)
+    val page = known?.pages?.find { it.id == pageId }
+    val field = picking?.let { known?.field(it) }
+    val holder = rememberSaveableStateHolder()
+    val back = {
+        val left = if (field != null) "pictures" else "page"
+        if (field != null) picking = null else pageId = null
+        // The next one begins at its beginning
+        holder.removeState(left)
+    }
+    BackHandler(page != null) { back() }
+    LaunchedEffect(pageId) { if (pageId in moving) onRefresh() }
+    val type = field?.type as? Schema.FieldType.Item
+    when {
+        page == null -> holder.SaveableStateProvider("list") { SettingsScreen(known, bottomSpace) { pageId = it } }
+        field == null || type == null -> holder.SaveableStateProvider("page") { SettingsPageScreen(page, known, host, bottomSpace, back) }
+        else -> holder.SaveableStateProvider("pictures") {
+            val items by host.collect(type.list)
+            PicturesScreen(
+                field.title, type.list, items, field.value as? String, host, bottomSpace, back,
+                known.canSet(field), rememberPick(field, host), send.takeIf { field.key == Wallpapers.KEY && known.canSet(field) },
+            )
         }
     }
 }
@@ -214,7 +238,7 @@ fun WallpaperSend(state: Wallpapers.State, onCancel: () -> Unit, onDismiss: () -
 @Composable
 fun AppsTab(bottomSpace: Dp, onChoose: () -> Unit) {
     val manager = manager()
-    val packages by manager.packages.packages.collectAsState()
+    val packages = rememberLast(manager.packages.packages.collectAsState().value)
     val state by manager.packages.state.collectAsState()
     val actions = remember(manager, onChoose) {
         AppsActions(onChoose, manager.packages::install, manager.packages::cancel, manager.packages::dismiss, manager.packages::remove)

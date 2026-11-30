@@ -21,14 +21,18 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -53,6 +57,7 @@ import org.asteroidos.sync.ui.Segments
 import org.asteroidos.sync.ui.SyncIcons
 import org.asteroidos.sync.ui.hero
 import org.asteroidos.sync.ui.onHero
+import org.asteroidos.sync.ui.rememberPlace
 import org.asteroidos.sync.ui.screenInsets
 import org.asteroidos.sync.watchmanager.protocol.Schema
 
@@ -96,29 +101,32 @@ fun Badge(icon: ImageVector, shape: Shape, container: Color, content: Color, siz
 /** The pages of the settings; pages that the app does not know come last */
 @Composable
 fun SettingsScreen(schema: Schema?, bottomSpace: Dp, onPage: (String) -> Unit) = Page {
-    Column(
+    val known = groups.flatten()
+    val others = schema?.pages.orEmpty().filter { it.id !in known }
+    val shown = groups.mapIndexed { index, ids ->
+        ids.mapNotNull { id -> schema?.pages?.find { it.id == id } } + if (index == groups.lastIndex) others else emptyList()
+    }
+    LazyColumn(
         Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .screenInsets()
-            .padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = bottomSpace),
-        Arrangement.spacedBy(16.dp),
+            .screenInsets(),
+        rememberPlace(schema != null),
+        contentPadding = PaddingValues(16.dp, 24.dp, 16.dp, bottomSpace),
     ) {
-        Title(stringResource(R.string.wm_settings))
-        if (schema == null) Note(stringResource(R.string.wm_loading))
-        else {
-            val known = groups.flatten()
-            val others = schema.pages.filter { it.id !in known }
-            groups.forEachIndexed { index, ids ->
-                val pages = ids.mapNotNull { id -> schema.pages.find { it.id == id } } + if (index == groups.lastIndex) others else emptyList()
-                if (pages.isNotEmpty()) PageGroup(index, pages, onPage)
+        item("title") { Title(stringResource(R.string.wm_settings)) }
+        if (schema == null) item("loading") { Note(stringResource(R.string.wm_loading)) }
+        shown.forEachIndexed { group, pages ->
+            itemsIndexed(pages, { _, page -> "page/" + page.id }) { index, page ->
+                Box(Modifier.padding(top = if (index == 0) 16.dp else ListItemDefaults.SegmentedGap)) {
+                    LinkRow(index, pages.size, page.title, { onPage(page.id) }) { PageBadge(group, page) }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun PageGroup(group: Int, pages: List<Schema.Page>, onPage: (String) -> Unit) {
+private fun PageBadge(group: Int, page: Schema.Page) {
     val colors = MaterialTheme.colorScheme
     val shape = when (group) {
         0 -> RoundedCornerShape(20.dp)
@@ -132,11 +140,7 @@ private fun PageGroup(group: Int, pages: List<Schema.Page>, onPage: (String) -> 
         2 -> colors.tertiaryContainer to colors.onTertiaryContainer
         else -> colors.surfaceContainerHighest to colors.onSurface
     }
-    Segments {
-        pages.forEachIndexed { index, page ->
-            LinkRow(index, pages.size, page.title, { onPage(page.id) }) { Badge(WatchIcons.page(page.id), shape, container, content) }
-        }
-    }
+    Badge(WatchIcons.page(page.id), shape, container, content)
 }
 
 /** One page, as the watch describes it */

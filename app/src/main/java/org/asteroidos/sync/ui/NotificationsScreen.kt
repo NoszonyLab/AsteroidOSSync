@@ -136,6 +136,7 @@ fun NotificationsScreen(
             Modifier
                 .fillMaxSize()
                 .screenInsets(),
+            rememberPlace(apps != null),
             contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 16.dp),
             verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)
         ) {

@@ -41,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
 import org.asteroidos.sync.asteroid.IAsteroidDevice.ConnectionState
@@ -101,12 +102,14 @@ class MainActivity : ComponentActivity() {
     private fun Content() {
         var screen by rememberSaveable { mutableStateOf(Screen.MAIN) }
         BackHandler(screen != Screen.MAIN) { screen = Screen.MAIN }
+        val holder = rememberSaveableStateHolder()
         when {
             screen == Screen.NOTIFICATIONS -> NotificationsScreen { screen = Screen.MAIN }
             screen == Screen.WEATHER -> WeatherScreen { screen = Screen.MAIN }
             model.hasDevice -> {
                 val pickers = rememberPickers()
-                WithCrop { Watch(pickers) { screen = it } }
+                // What is left for another screen is there as it was
+                holder.SaveableStateProvider(Screen.MAIN.name) { WithCrop { Watch(pickers, { holder.removeState(Screen.MAIN.name) }) { screen = it } } }
             }
             else -> ScanScreen(
                 model.found.map { it.name }, model.scanning, ::scan, model::stopScan
@@ -116,19 +119,21 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun Watch(pickers: Pickers, onScreen: (Screen) -> Unit) {
+    private fun Watch(pickers: Pickers, forget: () -> Unit, onScreen: (Screen) -> Unit) {
         var chosen by rememberSaveable { mutableStateOf(WatchTab.WATCH) }
         val tabs = if (model.status == ConnectionState.STATUS_CONNECTED) model.tabs else setOf(WatchTab.WATCH)
         val tab = if (chosen in tabs) chosen else WatchTab.WATCH
         BackHandler(tab != WatchTab.WATCH) { chosen = WatchTab.WATCH }
+        val holder = rememberSaveableStateHolder()
         TabbedPage(tabs, tab, { chosen = it }) { bottomSpace ->
-            when (tab) {
+            holder.SaveableStateProvider(tab.name) { when (tab) {
                 WatchTab.WATCH -> DeviceScreen(
                     model.name, model.status, model.battery,
                     DeviceActions(
                         connect = model::connect,
                         disconnect = model::disconnect,
                         unpair = {
+                            forget()
                             model.unpair()
                             scan()
                         },
@@ -142,7 +147,7 @@ class MainActivity : ComponentActivity() {
                 WatchTab.FACES -> FacesTab(bottomSpace)
                 WatchTab.APPS -> AppsTab(bottomSpace, pickers.choosePackage)
                 WatchTab.SETTINGS -> SettingsTab(bottomSpace, pickers.choosePicture) { if (WatchTab.FACES in tabs) chosen = WatchTab.FACES }
-            }
+            } }
         }
     }
 

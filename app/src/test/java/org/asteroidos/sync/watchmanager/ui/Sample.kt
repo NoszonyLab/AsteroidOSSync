@@ -93,9 +93,9 @@ private fun options(vararg ids: String) = ids.map { mapOf("id" to it, "label" to
 private val network = mapOf("key" to "id", "type" to "item", "label" to "Network", "list" to "networks")
 private val password = mapOf("key" to "pass", "type" to "secret", "label" to "Password", "min" to 5, "max" to 64, "opt" to true)
 
-val sampleSchema: Schema = Schema.of(
-    Cbor.decode(
-        Cbor.encode(
+val sampleSchema: Schema by lazy { Schema.of(Cbor.decode(Cbor.encode(sampleBody))) }
+
+val sampleBody: Map<String, Any?> =
             mapOf(
                 "pages" to listOf(
                     mapOf("id" to "display", "label" to "Display", "fields" to listOf(
@@ -143,7 +143,4 @@ val sampleSchema: Schema = Schema.of(
                     mapOf("id" to "gestures", "label" to "Gestures", "fields" to listOf(bool("gestures.new", "Something new", false))),
                     mapOf("id" to "empty", "label" to "Nothing that is known", "fields" to listOf(mapOf("key" to "x", "type" to "hologram", "label" to "x"))),
                 ),
-            ),
-        ),
-    ),
-)
+            )

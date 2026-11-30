@@ -18,6 +18,7 @@
 package org.asteroidos.sync.watchmanager.ui
 
 import android.text.format.Formatter
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,7 +31,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -80,6 +80,7 @@ import org.asteroidos.sync.ui.Page
 import org.asteroidos.sync.ui.cookieShape
 import org.asteroidos.sync.ui.hero
 import org.asteroidos.sync.ui.onHero
+import org.asteroidos.sync.ui.rememberPlace
 import org.asteroidos.sync.ui.screenInsets
 import org.asteroidos.sync.watchmanager.model.Failure
 import org.asteroidos.sync.watchmanager.model.PackageName
@@ -103,6 +104,7 @@ fun AppsScreen(packages: List<WatchPackage>?, state: PackageState, actions: Apps
             Modifier
                 .fillMaxSize()
                 .screenInsets(),
+            rememberPlace(packages != null),
             contentPadding = PaddingValues(16.dp, 24.dp, 16.dp, bottomSpace),
             verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
         ) {

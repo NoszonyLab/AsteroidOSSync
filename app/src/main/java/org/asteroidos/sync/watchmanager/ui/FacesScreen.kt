@@ -53,6 +53,7 @@ import org.asteroidos.sync.ui.SyncIcons
 import org.asteroidos.sync.ui.cookieShape
 import org.asteroidos.sync.ui.hero
 import org.asteroidos.sync.ui.onHero
+import org.asteroidos.sync.ui.rememberGridPlace
 import org.asteroidos.sync.ui.screenInsets
 import org.asteroidos.sync.watchmanager.protocol.Item
 
@@ -75,6 +76,7 @@ fun PicturesScreen(
         Modifier
             .fillMaxSize()
             .screenInsets(),
+        rememberGridPlace(items != null),
         contentPadding = PaddingValues(16.dp, if (onBack == null) 24.dp else 8.dp, 16.dp, bottomSpace),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
