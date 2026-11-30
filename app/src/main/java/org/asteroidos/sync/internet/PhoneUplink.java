@@ -38,9 +38,9 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /** The network that the phone's apps use by default */
 public class PhoneUplink extends ConnectivityManager.NetworkCallback implements Uplink, AddressPolicy.Settings {
-    /** Megabytes a day over metered networks */
+    /** Megabytes a day over metered networks, 0 for no limit */
     public static final String PREF_METERED_LIMIT = "meteredLimit";
-    public static final int PREF_METERED_LIMIT_DEFAULT = 20;
+    public static final int PREF_METERED_LIMIT_DEFAULT = 0;
     /** Connections to private addresses, such as those of the home network */
     public static final String PREF_ALLOW_LAN = "allowLan";
     private static final String PREF_USED = "meteredUsed";
@@ -112,7 +112,8 @@ public class PhoneUplink extends ConnectivityManager.NetworkCallback implements 
             mDay = day;
             mUsed.set(0);
         }
-        return mPrefs.getInt(PREF_METERED_LIMIT, PREF_METERED_LIMIT_DEFAULT) * 1000000L - mUsed.get();
+        int limit = mPrefs.getInt(PREF_METERED_LIMIT, PREF_METERED_LIMIT_DEFAULT);
+        return limit <= 0 ? Long.MAX_VALUE : limit * 1000000L - mUsed.get();
     }
 
     @Override
