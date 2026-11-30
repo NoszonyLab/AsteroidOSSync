@@ -16,656 +16,586 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-package org.asteroidos.sync.internet;
+package org.asteroidos.sync.internet
 
-import static org.asteroidos.sync.internet.Protocol.*;
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertNull;
-import static org.junit.Assert.assertTrue;
-
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
-
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.PipedInputStream;
-import java.io.PipedOutputStream;
-import java.net.InetAddress;
-import java.net.ServerSocket;
-import java.net.Socket;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.TimeUnit;
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.PipedInputStream
+import java.io.PipedOutputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.SocketException
+import java.util.Random
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+import kotlin.experimental.xor
+import kotlin.math.max
 
 /** The proxy with real sockets, and a watch at the other end of a pipe */
-public class InternetProxyTest {
-    private final Watch mWatch = new Watch();
-    private final PipedInputStream mToPhone = new PipedInputStream(1 << 16);
-    private final LinkedBlockingQueue<byte[]> mFromPhone = new LinkedBlockingQueue<>();
-    private final List<Watch.Frame> mFrames = new ArrayList<>();
-    private final CountDownLatch mEnded = new CountDownLatch(1);
-    private final LinkedBlockingQueue<Boolean> mActivity = new LinkedBlockingQueue<>();
-    private PipedOutputStream mPipe;
-    private ServerSocket mServer;
-    private InternetProxy mProxy;
-    private volatile boolean mAllowed = true, mNet = true, mMetered;
-    private volatile long mRemaining = 1 << 20;
-    private volatile byte[] mAnswer;
-    private volatile Throwable mCause;
-    private volatile boolean mFastAllowed = true, mSaving;
-    private volatile FastPath.Listener mFastListener;
-    private final FastPath mFastPath = new FastPath() {
-        @Override
-        public boolean isAllowed() {
-            return mFastAllowed;
+class InternetProxyTest {
+    private val watch = Watch()
+    private val toPhone = PipedInputStream(1 shl 16)
+    private val fromPhone = LinkedBlockingQueue<ByteArray>()
+    private val frames = ArrayDeque<Watch.Frame>()
+    private val ended = CountDownLatch(1)
+    private val activity = LinkedBlockingQueue<Boolean>()
+    private lateinit var pipe: PipedOutputStream
+    private lateinit var server: ServerSocket
+    private lateinit var proxy: InternetProxy
+    @Volatile private var allowed = true
+    @Volatile private var net = true
+    @Volatile private var metered = false
+    @Volatile private var remaining = 1L shl 20
+    @Volatile private var answer: ByteArray? = null
+    @Volatile private var cause: Throwable? = null
+    @Volatile private var fastAllowed = true
+    @Volatile private var saving = false
+    @Volatile private var fastListener: FastPath.Listener? = null
+
+    private val fastPath = object : FastPath {
+        override val isAllowed: Boolean
+            get() = fastAllowed
+
+        override val isPowerSaving: Boolean
+            get() = saving
+
+        override fun open(listener: FastPath.Listener): Boolean {
+            fastListener = listener
+            return true
         }
 
-        @Override
-        public boolean isPowerSaving() {
-            return mSaving;
+        override fun channel() = 7
+
+        override fun close() {
+            fastListener = null
+        }
+    }
+
+    private val transport = object : Transport {
+        override fun read(buf: ByteArray) = toPhone.read(buf)
+
+        override fun write(data: ByteArray) {
+            fromPhone.add(data)
         }
 
-        @Override
-        public boolean open(Listener listener) {
-            mFastListener = listener;
-            return true;
+        override fun mtu() = 2048
+
+        override fun close() = pipe.close()
+    }
+
+    private val uplink = object : Uplink {
+        override val isOnline: Boolean
+            get() = net
+
+        override val isMetered: Boolean
+            get() = metered
+
+        override fun remaining() = this@InternetProxyTest.remaining
+
+        @Synchronized
+        override fun used(bytes: Int, metered: Boolean) {
+            if (metered) this@InternetProxyTest.remaining -= bytes
         }
 
-        @Override
-        public int channel() {
-            return 7;
+        override fun resolve(query: ByteArray, answer: Uplink.Answer) {
+            answer.onAnswer(this@InternetProxyTest.answer)
+            answer.onAnswer(this@InternetProxyTest.answer) // a resolver that calls twice does no harm
+        }
+    }
+
+    private val policy = object : AddressPolicy(object : Settings {
+        override fun allowLan() = false
+
+        override fun isOwn(address: InetAddress) = false
+    }) {
+        override fun isAllowed(a: InetAddress) = allowed
+    }
+
+    private val listener = object : InternetProxy.Listener {
+        override fun onOnline() {}
+
+        override fun onActive(active: Boolean) {
+            activity.add(active)
         }
 
-        @Override
-        public void close() {
-            mFastListener = null;
+        override fun onEnded(cause: Throwable?) {
+            this@InternetProxyTest.cause = cause
+            ended.countDown()
         }
-    };
+    }
 
     @Before
-    public void start() throws Exception {
-        mPipe = new PipedOutputStream(mToPhone);
-        mServer = new ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"));
-        mProxy = new InternetProxy(new Transport() {
-            @Override
-            public int read(byte[] buf) throws IOException {
-                return mToPhone.read(buf);
-            }
-
-            @Override
-            public void write(byte[] data) {
-                mFromPhone.add(data);
-            }
-
-            @Override
-            public int mtu() {
-                return 2048;
-            }
-
-            @Override
-            public void close() throws IOException {
-                mPipe.close();
-            }
-        }, new Uplink() {
-            @Override
-            public boolean isOnline() {
-                return mNet;
-            }
-
-            @Override
-            public boolean isMetered() {
-                return mMetered;
-            }
-
-            @Override
-            public long remaining() {
-                return mRemaining;
-            }
-
-            @Override
-            public synchronized void used(int bytes, boolean metered) {
-                if (metered) mRemaining -= bytes;
-            }
-
-            @Override
-            public void resolve(byte[] query, Answer answer) {
-                answer.onAnswer(mAnswer);
-                answer.onAnswer(mAnswer); // a resolver that calls twice does no harm
-            }
-        }, new AddressPolicy(new AddressPolicy.Settings() {
-            @Override
-            public boolean allowLan() {
-                return false;
-            }
-
-            @Override
-            public boolean isOwn(InetAddress address) {
-                return false;
-            }
-        }) {
-            @Override
-            public boolean isAllowed(InetAddress a) {
-                return mAllowed;
-            }
-        }, mFastPath, new InternetProxy.Listener() {
-            @Override
-            public void onOnline() {
-            }
-
-            @Override
-            public void onActive(boolean active) {
-                mActivity.add(active);
-            }
-
-            @Override
-            public void onEnded(Throwable cause) {
-                mCause = cause;
-                mEnded.countDown();
-            }
-        });
-        mProxy.start();
-        mWatch.hello(65536, 32);
-        send();
-        assertNotNull(next(HELLO));
+    fun start() {
+        pipe = PipedOutputStream(toPhone)
+        server = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
+        proxy = InternetProxy(transport, uplink, policy, fastPath, listener)
+        proxy.start()
+        watch.hello(65536, 32)
+        send()
+        expect(HELLO)
     }
 
     @After
-    public void stop() throws Exception {
-        mProxy.stop();
-        assertTrue(mEnded.await(5, TimeUnit.SECONDS));
-        mServer.close();
+    fun stop() {
+        proxy.stop()
+        assertTrue(ended.await(5, TimeUnit.SECONDS))
+        server.close()
     }
 
-    private void send() throws IOException {
-        mPipe.write(mWatch.record());
-        mPipe.flush();
+    private fun send() = send(watch.record())
+
+    private fun send(record: ByteArray) {
+        pipe.write(record)
+        pipe.flush()
     }
 
     /** The next frame of this type; null if it does not come */
-    private Watch.Frame next(int type) throws Exception {
-        return next(type, 5);
-    }
-
-    private Watch.Frame next(int type, int seconds) throws Exception {
-        long end = System.nanoTime() + seconds * 1_000_000_000L;
+    private fun next(type: Int, seconds: Int = 5): Watch.Frame? {
+        val end = System.nanoTime() + seconds * 1_000_000_000L
         while (true) {
-            while (!mFrames.isEmpty()) {
-                Watch.Frame f = mFrames.remove(0);
-                if (f.type == type) return f;
+            while (frames.isNotEmpty()) {
+                val f = frames.removeFirst()
+                if (f.type == type) return f
             }
-            byte[] r = mFromPhone.poll(Math.max(1, end - System.nanoTime()), TimeUnit.NANOSECONDS);
-            if (r == null) return null;
-            mFrames.addAll(mWatch.read(r, r.length));
+            val r = fromPhone.poll(max(1, end - System.nanoTime()), TimeUnit.NANOSECONDS) ?: return null
+            frames.addAll(watch.read(r))
         }
     }
 
-    private Socket connect(int id) throws Exception {
-        mWatch.open(KIND_TCP, id, mServer.getLocalPort(), 127, 0, 0, 1);
-        send();
-        Socket s = mServer.accept();
-        assertNotNull(next(OPEN_OK));
-        return s;
+    private fun expect(type: Int, seconds: Int = 5): Watch.Frame {
+        val f = next(type, seconds)
+        assertNotNull(f)
+        return f!!
+    }
+
+    private fun connect(id: Int): Socket {
+        watch.open(KIND_TCP, id, server.localPort, 127, 0, 0, 1)
+        send()
+        val s = server.accept()
+        expect(OPEN_OK)
+        return s
+    }
+
+    private fun random(seed: Long, size: Int) = ByteArray(size).also { Random(seed).nextBytes(it) }
+
+    /** In a thread of its own, until somebody closes it */
+    private fun write(s: Socket, data: ByteArray, close: Boolean = true) = thread {
+        try {
+            s.getOutputStream().write(data)
+            if (close) s.close()
+        } catch (_: IOException) {
+        }
     }
 
     @Test
-    public void bothWays() throws Exception {
-        Socket s = connect(1);
-        mWatch.frame(DATA, 1, "question".getBytes()).frame(FIN, 1);
-        send();
-        byte[] buf = new byte[100];
-        assertEquals(8, s.getInputStream().read(buf));
-        assertEquals(-1, s.getInputStream().read(buf));
-        byte[] big = new byte[200000];
-        new java.util.Random(1).nextBytes(big);
-        Thread t = new Thread(() -> {
-            try {
-                s.getOutputStream().write(big);
-                s.close();
-            } catch (IOException ignored) {
-            }
-        });
-        t.start();
-        ByteArrayOutputStream got = new ByteArrayOutputStream();
-        while (got.size() < big.length) {
-            Watch.Frame f = next(DATA);
-            assertNotNull(f);
-            got.write(f.data);
-            mWatch.window(1, f.data.length);
-            send();
+    fun bothWays() {
+        val s = connect(1)
+        watch.frame(DATA, 1, *"question".toByteArray()).frame(FIN, 1)
+        send()
+        val buf = ByteArray(100)
+        assertEquals(8, s.getInputStream().read(buf))
+        assertEquals(-1, s.getInputStream().read(buf))
+        val big = random(1, 200000)
+        val t = write(s, big)
+        val got = ByteArrayOutputStream()
+        while (got.size() < big.size) {
+            val f = expect(DATA)
+            got.write(f.data)
+            watch.window(1, f.data.size)
+            send()
         }
-        assertNotNull(next(FIN));
-        org.junit.Assert.assertArrayEquals(big, got.toByteArray());
-        t.join();
-        assertEquals(Boolean.TRUE, mActivity.poll());
+        expect(FIN)
+        assertArrayEquals(big, got.toByteArray())
+        t.join()
+        assertEquals(true, activity.poll())
         // the radio is let go of when nothing happens any more
-        assertEquals(Boolean.FALSE, mActivity.poll(8, TimeUnit.SECONDS));
+        assertEquals(false, activity.poll(8, TimeUnit.SECONDS))
     }
 
     /** A server that sends more than the watch takes waits */
     @Test
-    public void window() throws Exception {
-        Socket s = connect(1);
-        new Thread(() -> {
-            try {
-                s.getOutputStream().write(new byte[4 << 20]);
-            } catch (IOException ignored) {
-            }
-        }).start();
-        Thread.sleep(1500);
-        int n = 0;
-        for (byte[] r; (r = mFromPhone.poll()) != null; )
-            for (Watch.Frame f : mWatch.read(r, r.length))
-                if (f.type == DATA) n += f.data.length;
-        assertEquals(65536, n);
+    fun window() {
+        write(connect(1), ByteArray(4 shl 20), close = false)
+        Thread.sleep(1500)
+        var n = 0
+        while (true) {
+            for (f in watch.read(fromPhone.poll() ?: break)) if (f.type == DATA) n += f.data.size
+        }
+        assertEquals(65536, n)
     }
 
+    private fun assertCode(code: Int, f: Watch.Frame) = assertEquals(code, f.data[0].toInt())
+
     @Test
-    public void refusals() throws Exception {
-        int port;
-        try (ServerSocket unused = new ServerSocket(0)) {
-            port = unused.getLocalPort();
-        }
-        mWatch.open(KIND_TCP, 1, port, 127, 0, 0, 1);
-        send();
-        assertEquals(REFUSED, next(OPEN_FAIL).data[0]);
-        mAllowed = false;
-        mWatch.open(KIND_TCP, 3, port, 127, 0, 0, 1).open(KIND_UDP, 5, port, 127, 0, 0, 1);
-        send();
-        assertEquals(DENIED, next(OPEN_FAIL).data[0]);
-        assertEquals(DENIED, next(OPEN_FAIL).data[0]);
-        mAllowed = true;
-        mNet = false;
-        mWatch.open(KIND_TCP, 7, port, 127, 0, 0, 1);
-        send();
-        assertEquals(UNREACHABLE, next(OPEN_FAIL).data[0]);
-        mNet = true;
-        mMetered = true;
-        mRemaining = 0;
-        mWatch.open(KIND_TCP, 9, port, 127, 0, 0, 1);
-        send();
-        assertEquals(POLICY_ONLINE | POLICY_METERED, next(POLICY).data[0]);
-        assertEquals(QUOTA, next(OPEN_FAIL).data[0]);
+    fun refusals() {
+        val port = ServerSocket(0).use { it.localPort }
+        watch.open(KIND_TCP, 1, port, 127, 0, 0, 1)
+        send()
+        assertCode(REFUSED, expect(OPEN_FAIL))
+        allowed = false
+        watch.open(KIND_TCP, 3, port, 127, 0, 0, 1).open(KIND_UDP, 5, port, 127, 0, 0, 1)
+        send()
+        assertCode(DENIED, expect(OPEN_FAIL))
+        assertCode(DENIED, expect(OPEN_FAIL))
+        allowed = true
+        net = false
+        watch.open(KIND_TCP, 7, port, 127, 0, 0, 1)
+        send()
+        assertCode(UNREACHABLE, expect(OPEN_FAIL))
+        net = true
+        metered = true
+        remaining = 0
+        watch.open(KIND_TCP, 9, port, 127, 0, 0, 1)
+        send()
+        assertCode(POLICY_ONLINE or POLICY_METERED, expect(POLICY))
+        assertCode(QUOTA, expect(OPEN_FAIL))
     }
 
     /** The limit counts in the middle of a transfer as well */
     @Test
-    public void quota() throws Exception {
-        mMetered = true;
-        mRemaining = 20000;
-        Socket s = connect(1);
-        new Thread(() -> {
-            try {
-                s.getOutputStream().write(new byte[1 << 20]);
-            } catch (IOException ignored) {
-            }
-        }).start();
-        assertNotNull(next(RESET));
-        assertTrue("" + mRemaining, mRemaining > -MAX_DATA);
+    fun quota() {
+        metered = true
+        remaining = 20000
+        write(connect(1), ByteArray(1 shl 20), close = false)
+        expect(RESET)
+        assertTrue("$remaining", remaining > -MAX_DATA)
     }
 
     @Test
-    public void serverGoesAway() throws Exception {
-        Socket s = connect(1);
-        s.setSoLinger(true, 0);
-        s.close();
-        assertNotNull(next(RESET));
+    fun serverGoesAway() {
+        val s = connect(1)
+        s.setSoLinger(true, 0)
+        s.close()
+        expect(RESET)
     }
 
     /** Servers are told when the link to the watch breaks */
     @Test
-    public void linkDrops() throws Exception {
-        Socket s = connect(1);
-        mPipe.close();
-        assertTrue(mEnded.await(5, TimeUnit.SECONDS));
-        assertNotNull(mCause);
-        s.setSoTimeout(5000);
+    fun linkDrops() {
+        val s = connect(1)
+        pipe.close()
+        assertTrue(ended.await(5, TimeUnit.SECONDS))
+        assertNotNull(cause)
+        s.soTimeout = 5000
         try {
-            assertEquals(-1, s.getInputStream().read());
-        } catch (java.net.SocketException ignored) {
+            assertEquals(-1, s.getInputStream().read())
+        } catch (_: SocketException) {
             // reset
         }
     }
 
     @Test
-    public void protocolErrorEnds() throws Exception {
-        mWatch.frame(0x50, 0);
-        send();
-        assertTrue(mEnded.await(5, TimeUnit.SECONDS));
-        assertEquals("unknown frame", mCause.getMessage());
+    fun protocolErrorEnds() {
+        watch.frame(0x50, 0)
+        send()
+        assertTrue(ended.await(5, TimeUnit.SECONDS))
+        assertEquals("unknown frame", cause!!.message)
     }
 
     @Test
-    public void dns() throws Exception {
-        byte[] query = new byte[30];
-        query[0] = 0x12;
-        query[1] = 0x34;
-        mAnswer = new byte[300];
-        mWatch.frame(DNS, 9, query);
-        send();
-        Watch.Frame f = next(DNS_REPLY);
-        assertEquals(9, f.id);
-        assertEquals(300, f.data.length);
-        assertEquals(0x12, f.data[0]);
+    fun dns() {
+        val query = ByteArray(30)
+        query.put16(0, 0x1234)
+        answer = ByteArray(300)
+        watch.frame(DNS, 9, *query)
+        send()
+        var f = expect(DNS_REPLY)
+        assertEquals(9, f.id)
+        assertEquals(300, f.data.size)
+        assertEquals(0x12, f.data[0].toInt())
         // too long for a packet
-        mAnswer = new byte[3000];
-        mWatch.frame(DNS, 10, query);
-        send();
-        f = next(DNS_REPLY);
-        assertEquals(12, f.data.length);
-        assertEquals(2, f.data[2] & 2);
+        answer = ByteArray(3000)
+        watch.frame(DNS, 10, *query)
+        send()
+        f = expect(DNS_REPLY)
+        assertEquals(12, f.data.size)
+        assertEquals(2, f.data[2].toInt() and 2)
         // no answer
-        mAnswer = null;
-        mWatch.frame(DNS, 11, query);
-        send();
-        f = next(DNS_REPLY);
-        assertEquals(11, f.id);
-        assertEquals(2, f.data[3] & 15);
-        assertEquals(0x34, f.data[1]);
+        answer = null
+        watch.frame(DNS, 11, *query)
+        send()
+        f = expect(DNS_REPLY)
+        assertEquals(11, f.id)
+        assertEquals(2, f.data[3].toInt() and 15)
+        assertEquals(0x34, f.data[1].toInt())
     }
 
     @Test
-    public void speedTests() throws Exception {
-        mWatch.openTest(KIND_SOURCE, 1, 5000);
-        send();
-        int n = 0;
-        while (n < 5000) n += next(DATA).data.length;
-        assertNotNull(next(FIN));
-        mWatch.frame(FIN, 1).openTest(KIND_SINK, 3, 3000);
-        send();
-        assertNotNull(next(OPEN_OK));
-        mWatch.frame(DATA, 3, new byte[1000]).frame(FIN, 3);
-        send();
-        assertNotNull(next(FIN));
-        mWatch.openTest(KIND_SOURCE, 5, -1);
-        send();
-        assertEquals(DENIED, next(OPEN_FAIL).data[0]);
+    fun speedTests() {
+        watch.openTest(KIND_SOURCE, 1, 5000)
+        send()
+        var n = 0
+        while (n < 5000) n += expect(DATA).data.size
+        expect(FIN)
+        watch.frame(FIN, 1).openTest(KIND_SINK, 3, 3000)
+        send()
+        expect(OPEN_OK)
+        watch.frame(DATA, 3, *ByteArray(1000)).frame(FIN, 3)
+        send()
+        expect(FIN)
+        watch.openTest(KIND_SOURCE, 5, -1)
+        send()
+        assertCode(DENIED, expect(OPEN_FAIL))
 
-        LinkedBlockingQueue<Long> result = new LinkedBlockingQueue<>();
-        mProxy.speed(true, 2500, (bytes, ms) -> result.add(bytes));
-        Watch.Frame open = next(OPEN);
-        mWatch.frame(OPEN_OK, open.id);
-        send();
-        assertNotNull(next(FIN));
-        mWatch.frame(FIN, open.id);
-        send();
-        assertEquals(Long.valueOf(2500), result.poll(5, TimeUnit.SECONDS));
-        mProxy.ping(result::add);
-        mWatch.frame(PONG, 0, next(PING).data);
-        send();
-        assertNotNull(result.poll(5, TimeUnit.SECONDS));
-        assertNull(result.poll());
+        val result = LinkedBlockingQueue<Long>()
+        proxy.speed(true, 2500) { bytes, _ -> result.add(bytes) }
+        val open = expect(OPEN)
+        watch.frame(OPEN_OK, open.id)
+        send()
+        expect(FIN)
+        watch.frame(FIN, open.id)
+        send()
+        assertEquals(2500L, result.poll(5, TimeUnit.SECONDS))
+        proxy.ping { result.add(it) }
+        watch.frame(PONG, 0, *expect(PING).data)
+        send()
+        assertNotNull(result.poll(5, TimeUnit.SECONDS))
+        assertNull(result.poll())
     }
 
     /** The other end of a fast path */
-    private final class Classic implements Transport {
-        private final PipedInputStream mIn = new PipedInputStream(1 << 16);
-        private final PipedOutputStream mOut = new PipedOutputStream(mIn);
-        final LinkedBlockingQueue<byte[]> out = new LinkedBlockingQueue<>();
-        volatile boolean closed;
+    private inner class Classic : Transport {
+        private val input = PipedInputStream(1 shl 16)
+        private val output = PipedOutputStream(input)
+        val out = LinkedBlockingQueue<ByteArray>()
+        @Volatile var closed = false
+            private set
 
-        Classic() throws IOException {
+        fun send(record: ByteArray) {
+            output.write(record)
+            output.flush()
         }
 
-        void send(byte[] record) throws IOException {
-            mOut.write(record);
-            mOut.flush();
-        }
-
-        Watch.Frame next(int type) throws Exception {
-            long end = System.nanoTime() + 3_000_000_000L;
+        fun next(type: Int): Watch.Frame? {
+            val end = System.nanoTime() + 3_000_000_000L
             while (true) {
-                byte[] r = out.poll(Math.max(1, end - System.nanoTime()), TimeUnit.NANOSECONDS);
-                if (r == null) return null;
-                for (Watch.Frame f : mWatch.read(r, r.length)) {
-                    if (f.type == type) return f;
-                    mFrames.add(f);
+                val r = out.poll(max(1, end - System.nanoTime()), TimeUnit.NANOSECONDS) ?: return null
+                for (f in watch.read(r)) {
+                    if (f.type == type) return f
+                    frames.add(f)
                 }
             }
         }
 
-        @Override
-        public int read(byte[] buf) throws IOException {
-            return mIn.read(buf);
+        override fun read(buf: ByteArray) = input.read(buf)
+
+        override fun write(data: ByteArray) {
+            if (closed) throw IOException("closed")
+            out.add(data)
         }
 
-        @Override
-        public void write(byte[] data) throws IOException {
-            if (closed) throw new IOException("closed");
-            out.add(data);
-        }
+        override fun mtu() = 1000
 
-        @Override
-        public int mtu() {
-            return 1000;
-        }
-
-        @Override
-        public void close() throws IOException {
-            closed = true;
-            mOut.close();
+        override fun close() {
+            closed = true
+            output.close()
         }
     }
 
-    private byte[] ask(int attempt) throws Exception {
-        mPipe.write(mWatch.control(CONTROL_REQUEST, (byte) attempt));
-        mPipe.flush();
-        Watch.Frame f = next(-CONTROL_OFFER);
-        assertNotNull(f);
-        assertEquals(attempt, f.data[0]);
-        assertEquals(2 + TOKEN, f.data.length);
-        assertEquals(7, f.data[1 + TOKEN]);
-        return java.util.Arrays.copyOf(f.data, 1 + TOKEN);
+    private fun ask(attempt: Int): ByteArray {
+        send(watch.control(CONTROL_REQUEST, attempt.toByte()))
+        val f = expect(-CONTROL_OFFER)
+        assertCode(attempt, f)
+        assertEquals(2 + TOKEN, f.data.size)
+        assertEquals(7, f.data[1 + TOKEN].toInt())
+        return f.data.copyOf(1 + TOKEN)
     }
 
-    private Classic fast(int attempt) throws Exception {
-        byte[] offer = ask(attempt);
-        Classic c = new Classic();
-        mFastListener.onAccepted(c);
-        c.send(mWatch.control(CONTROL_HELLO, offer));
-        assertNotNull(c.next(-CONTROL_READY));
-        return c;
+    private fun fast(attempt: Int): Classic {
+        val offer = ask(attempt)
+        val c = Classic()
+        fastListener!!.onAccepted(c)
+        c.send(watch.control(CONTROL_HELLO, *offer))
+        assertNotNull(c.next(-CONTROL_READY))
+        return c
     }
 
-    private void waitClosed(Classic c) throws Exception {
-        for (int i = 0; i < 50 && !c.closed; i++) Thread.sleep(50);
-        assertTrue(c.closed);
+    private fun waitClosed(c: Classic) {
+        for (i in 0 until 50) if (!c.closed) Thread.sleep(50)
+        assertTrue(c.closed)
     }
 
     /** A transfer goes on over the fast path, and after it has broken over the old one, with every byte once */
     @Test
-    public void fastAndBack() throws Exception {
-        Socket s = connect(1);
-        byte[] big = new byte[600000];
-        new java.util.Random(2).nextBytes(big);
-        Thread t = new Thread(() -> {
-            try {
-                s.getOutputStream().write(big);
-                s.close();
-            } catch (IOException ignored) {
-            }
-        });
-        t.start();
-        drain(mFromPhone, 40000);
-        Classic c = fast(1);
-        Thread.sleep(300); // the last of the old path
-        drain(mFromPhone, 0);
-        mWatch.window(1, 250000);
-        c.send(mWatch.record());
-        long le = mWatch.data.size();
+    fun fastAndBack() {
+        val s = connect(1)
+        val big = random(2, 600000)
+        val t = write(s, big)
+        drain(fromPhone, 40000)
+        val c = fast(1)
+        Thread.sleep(300) // the last of the old path
+        drain(fromPhone, 0)
+        watch.window(1, 250000)
+        c.send(watch.record())
+        val le = watch.data.size()
         // no more than that is sent without a confirmation
-        drain(c.out, (int) le + 60000);
-        Thread.sleep(300);
-        drain(c.out, 0);
-        assertTrue("" + (mWatch.data.size() - le), mWatch.data.size() <= le + 65536 + RECORD_SEND);
-        while (mWatch.data.size() < 200000) {
-            c.send(mWatch.control(CONTROL_ACK));
-            drain(c.out, mWatch.data.size() + 1);
+        drain(c.out, le + 60000)
+        Thread.sleep(300)
+        drain(c.out, 0)
+        assertTrue("${watch.data.size() - le}", watch.data.size() <= le + 65536 + RECORD_SEND)
+        while (watch.data.size() < 200000) {
+            c.send(watch.control(CONTROL_ACK))
+            drain(c.out, watch.data.size() + 1)
         }
-        assertTrue(mFromPhone.isEmpty() && mWatch.data.size() > le + 100000);
+        assertTrue(fromPhone.isEmpty() && watch.data.size() > le + 100000)
         // breaks; some of what was sent on it never arrives
-        mWatch.again = true;
-        c.close();
-        int lost = c.out.size();
-        c.out.clear();
-        mPipe.write(mWatch.control(CONTROL_RESUME, (byte) 1));
-        mWatch.window(1, 400000);
-        send();
-        drain(mFromPhone, big.length);
-        org.junit.Assert.assertArrayEquals(big, mWatch.data.toByteArray());
-        assertTrue("" + lost, lost >= 0);
-        t.join();
+        watch.again = true
+        c.close()
+        c.out.clear()
+        pipe.write(watch.control(CONTROL_RESUME, 1))
+        watch.window(1, 400000)
+        send()
+        drain(fromPhone, big.size)
+        assertArrayEquals(big, watch.data.toByteArray())
+        t.join()
     }
 
-    private void drain(LinkedBlockingQueue<byte[]> from, int until) throws Exception {
-        while (until == 0 ? !from.isEmpty() : mWatch.data.size() < until) {
-            byte[] r = from.poll(5, TimeUnit.SECONDS);
-            assertNotNull("" + mWatch.data.size(), r);
-            mWatch.read(r, r.length);
+    private fun drain(from: LinkedBlockingQueue<ByteArray>, until: Int) {
+        while (if (until == 0) !from.isEmpty() else watch.data.size() < until) {
+            val r = from.poll(5, TimeUnit.SECONDS)
+            assertNotNull("${watch.data.size()}", r)
+            watch.read(r!!)
         }
     }
 
     /** Others may connect, and say what they want */
     @Test
-    public void fastStrangers() throws Exception {
-        byte[] offer = ask(1);
-        FastPath.Listener listener = mFastListener;
-        Classic silent = new Classic(), junk = new Classic(), guess = new Classic(), control = new Classic();
-        listener.onAccepted(silent);
-        listener.onAccepted(junk); // takes its place
-        waitClosed(silent);
-        junk.send("GET / HTTP/1.0\r\n\r\n".getBytes());
-        waitClosed(junk);
-        byte[] wrong = offer.clone();
-        wrong[5] ^= 1;
-        listener.onAccepted(guess);
-        guess.send(mWatch.control(CONTROL_HELLO, wrong));
-        waitClosed(guess);
-        assertTrue(guess.out.isEmpty());
-        listener.onAccepted(control);
-        control.send(mWatch.control(CONTROL_REQUEST, (byte) 7));
-        waitClosed(control);
+    fun fastStrangers() {
+        val offer = ask(1)
+        val listener = fastListener!!
+        val silent = Classic()
+        val junk = Classic()
+        val guess = Classic()
+        val control = Classic()
+        listener.onAccepted(silent)
+        listener.onAccepted(junk) // takes its place
+        waitClosed(silent)
+        junk.send("GET / HTTP/1.0\r\n\r\n".toByteArray())
+        waitClosed(junk)
+        val wrong = offer.clone()
+        wrong[5] = wrong[5] xor 1
+        listener.onAccepted(guess)
+        guess.send(watch.control(CONTROL_HELLO, *wrong))
+        waitClosed(guess)
+        assertTrue(guess.out.isEmpty())
+        listener.onAccepted(control)
+        control.send(watch.control(CONTROL_REQUEST, 7))
+        waitClosed(control)
         // the session has not suffered and the watch still gets through
-        Classic c = new Classic();
-        listener.onAccepted(c);
-        c.send(mWatch.control(CONTROL_HELLO, offer));
-        assertNotNull(c.next(-CONTROL_READY));
+        val c = Classic()
+        listener.onAccepted(c)
+        c.send(watch.control(CONTROL_HELLO, *offer))
+        assertNotNull(c.next(-CONTROL_READY))
         // the same token a second time is nothing
-        Classic again = new Classic();
-        listener.onAccepted(again);
-        waitClosed(again);
-        assertEquals(1, mEnded.getCount());
+        val again = Classic()
+        listener.onAccepted(again)
+        waitClosed(again)
+        assertEquals(1, ended.count)
     }
 
     @Test
-    public void fastRefused() throws Exception {
-        mSaving = true;
-        mPipe.write(mWatch.control(CONTROL_REQUEST, (byte) 1));
-        mPipe.flush();
-        Watch.Frame f = next(-CONTROL_REFUSE);
-        assertEquals(REFUSE_POWER_SAVING, f.data[1]);
-        mSaving = false;
-        mFastAllowed = false;
-        mPipe.write(mWatch.control(CONTROL_REQUEST, (byte) 2));
-        mPipe.flush();
-        assertEquals(REFUSE_OFF, next(-CONTROL_REFUSE).data[1]);
-        assertNull(mFastListener);
+    fun fastRefused() {
+        saving = true
+        send(watch.control(CONTROL_REQUEST, 1))
+        assertEquals(REFUSE_POWER_SAVING, expect(-CONTROL_REFUSE).data[1].toInt())
+        saving = false
+        fastAllowed = false
+        send(watch.control(CONTROL_REQUEST, 2))
+        assertEquals(REFUSE_OFF, expect(-CONTROL_REFUSE).data[1].toInt())
+        assertNull(fastListener)
     }
 
     /** Given up when the phone begins to save power */
     @Test
-    public void fastSaving() throws Exception {
-        Classic c = fast(3);
-        mSaving = true;
-        Watch.Frame f = next(-CONTROL_RESUME);
-        assertEquals(3, f.data[0]);
-        waitClosed(c);
+    fun fastSaving() {
+        val c = fast(3)
+        saving = true
+        assertCode(3, expect(-CONTROL_RESUME))
+        waitClosed(c)
         // nothing new is sent before the watch has confirmed
-        mWatch.frame(PING, 0, new byte[8]);
-        send();
-        Thread.sleep(300);
-        assertTrue(mFromPhone.isEmpty());
-        mPipe.write(mWatch.control(CONTROL_RESUME, (byte) 3));
-        mPipe.flush();
-        assertNotNull(next(PONG));
+        watch.frame(PING, 0, *ByteArray(8))
+        send()
+        Thread.sleep(300)
+        assertTrue(fromPhone.isEmpty())
+        send(watch.control(CONTROL_RESUME, 3))
+        expect(PONG)
     }
 
     /** The watch gave up and wants to know that the phone knows */
     @Test
-    public void fastCancelled() throws Exception {
-        ask(4);
-        mPipe.write(mWatch.control(CONTROL_CANCEL, (byte) 4));
-        mPipe.write(mWatch.control(CONTROL_RESUME, (byte) 4));
-        mPipe.write(mWatch.control(CONTROL_RESUME, (byte) 3)); // not of this attempt
-        mPipe.flush();
-        assertNotNull(next(-CONTROL_RESUME));
-        Thread.sleep(200);
-        assertNull(mFastListener);
-        assertTrue(mFromPhone.isEmpty() && mFrames.isEmpty());
-        fast(5);
+    fun fastCancelled() {
+        ask(4)
+        pipe.write(watch.control(CONTROL_CANCEL, 4))
+        pipe.write(watch.control(CONTROL_RESUME, 4))
+        send(watch.control(CONTROL_RESUME, 3)) // not of this attempt
+        expect(-CONTROL_RESUME)
+        Thread.sleep(200)
+        assertNull(fastListener)
+        assertTrue(fromPhone.isEmpty() && frames.isEmpty())
+        fast(5)
     }
 
     /** Takes what is sent and confirms nothing: given up, and everything comes over LE */
     @Test
-    public void fastStalls() throws Exception {
-        mWatch.again = true;
-        Socket s = connect(1);
-        byte[] big = new byte[150000];
-        new java.util.Random(3).nextBytes(big);
-        Classic c = fast(1);
-        mWatch.window(1, 200000);
-        c.send(mWatch.record());
-        new Thread(() -> {
-            try {
-                s.getOutputStream().write(big);
-                s.close();
-            } catch (IOException ignored) {
-            }
-        }).start();
-        long start = System.nanoTime();
-        assertNotNull(next(-CONTROL_RESUME, 15));
-        assertTrue((System.nanoTime() - start) / 1000000 < 12000);
-        waitClosed(c);
-        mPipe.write(mWatch.control(CONTROL_RESUME, (byte) 1));
-        mPipe.flush();
-        drain(mFromPhone, big.length);
-        org.junit.Assert.assertArrayEquals(big, mWatch.data.toByteArray());
+    fun fastStalls() {
+        watch.again = true
+        val s = connect(1)
+        val big = random(3, 150000)
+        val c = fast(1)
+        watch.window(1, 200000)
+        c.send(watch.record())
+        write(s, big)
+        val start = System.nanoTime()
+        expect(-CONTROL_RESUME, 15)
+        assertTrue((System.nanoTime() - start) / 1000000 < 12000)
+        waitClosed(c)
+        send(watch.control(CONTROL_RESUME, 1))
+        drain(fromPhone, big.size)
+        assertArrayEquals(big, watch.data.toByteArray())
     }
 
     /** Nothing moves, and the watch sleeps instead of closing it */
     @Test
-    public void fastQuiet() throws Exception {
-        Classic c = fast(1);
-        long start = System.nanoTime();
-        assertNotNull(next(-CONTROL_RESUME, 25));
-        assertTrue((System.nanoTime() - start) / 1000000 > 15000);
-        waitClosed(c);
-        assertEquals(1, mEnded.getCount());
+    fun fastQuiet() {
+        val c = fast(1)
+        val start = System.nanoTime()
+        expect(-CONTROL_RESUME, 25)
+        assertTrue((System.nanoTime() - start) / 1000000 > 15000)
+        waitClosed(c)
+        assertEquals(1, ended.count)
     }
 
     /** Somebody who connects at the very end */
     @Test
-    public void fastAcceptedTooLate() throws Exception {
-        ask(1);
-        FastPath.Listener listener = mFastListener;
-        mProxy.stop();
-        assertTrue(mEnded.await(5, TimeUnit.SECONDS));
-        Classic c = new Classic();
-        listener.onAccepted(c);
-        waitClosed(c);
+    fun fastAcceptedTooLate() {
+        ask(1)
+        val listener = fastListener!!
+        proxy.stop()
+        assertTrue(ended.await(5, TimeUnit.SECONDS))
+        val c = Classic()
+        listener.onAccepted(c)
+        waitClosed(c)
     }
 
     /** The end of a transfer is confirmed as well, without more to come */
     @Test
-    public void fastConfirmsTheRest() throws Exception {
-        Classic c = fast(1);
-        drain(mFromPhone, 0);
-        mWatch.frame(PING, 0, new byte[8]);
-        c.send(mWatch.record());
-        assertNotNull(c.next(PONG));
-        assertNotNull(c.next(-CONTROL_ACK));
+    fun fastConfirmsTheRest() {
+        val c = fast(1)
+        drain(fromPhone, 0)
+        watch.frame(PING, 0, *ByteArray(8))
+        c.send(watch.record())
+        assertNotNull(c.next(PONG))
+        assertNotNull(c.next(-CONTROL_ACK))
     }
 }

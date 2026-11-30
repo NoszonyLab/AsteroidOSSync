@@ -16,169 +16,151 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-package org.asteroidos.sync.internet;
+package org.asteroidos.sync.internet
 
-import static org.asteroidos.sync.internet.Session.PATH_FAST;
-import static org.asteroidos.sync.internet.Session.PATH_LE;
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertTrue;
-import static org.junit.Assert.fail;
-
-import org.junit.Test;
-
-import java.io.ByteArrayOutputStream;
-import java.util.Arrays;
-import java.util.Random;
+import org.asteroidos.sync.internet.Session.Companion.PATH_FAST
+import org.asteroidos.sync.internet.Session.Companion.PATH_LE
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.util.Random
+import kotlin.math.min
 
 /** Two sessions over a slow path and a fast one that breaks at any byte */
-public class SessionTest {
-    private final Random mRandom = new Random(1);
-    private final Session[] mSide = new Session[2];
-    private final long[] mNext = new long[2], mExpect = new long[2];
-    private final ByteArrayOutputStream[] mLe = new ByteArrayOutputStream[2], mFast = new ByteArrayOutputStream[2];
-    private final byte[][] mHeld = new byte[4][];
-    private boolean mOpen;
+class SessionTest {
+    private val random = Random(1)
+    private val next = LongArray(2)
+    private val expect = LongArray(2)
+    private val held = arrayOfNulls<ByteArray>(4)
+    private var open = false
 
-    private Session session(int side) {
-        return new Session(1024, 1, new Mux.Events() {
-            @Override
-            public void online() {
-            }
+    private fun session(side: Int) = Session(1024, 1, object : Mux.Events {
+        override fun online() {}
 
-            @Override
-            public void incoming(MuxStream stream, byte[] address, int port, long bytes) {
-            }
+        override fun incoming(stream: MuxStream, address: ByteArray?, port: Int, bytes: Long) {}
 
-            @Override
-            public void dns(int id, byte[] query) {
-            }
+        override fun dns(id: Int, query: ByteArray) {}
 
-            @Override
-            public void pong(long cookie) {
-                assertEquals(mExpect[side]++, cookie); // each once and in order
-            }
-        }, (path, type, data) -> {
-            if (type == Protocol.CONTROL_RESUME) mOpen = false;
-        });
+        override fun pong(cookie: Long) = assertEquals(expect[side]++, cookie) // each once and in order
+    }) { _, type, _ -> if (type == CONTROL_RESUME) open = false }
+
+    private fun send(from: Session, side: Int, path: Int, to: ByteArrayOutputStream) {
+        val slot = 2 * side + path
+        val r = held[slot] ?: from.output(path) ?: return
+        val n = if (path == PATH_LE) r.size else 1 + random.nextInt(r.size)
+        to.write(r, 0, n)
+        held[slot] = if (n == r.size) null else r.copyOfRange(n, r.size)
     }
 
-    private void send(int side, int path, ByteArrayOutputStream to) throws ProtocolException {
-        int slot = 2 * side + path;
-        if (mHeld[slot] == null) mHeld[slot] = mSide[side].output(path);
-        byte[] r = mHeld[slot];
-        if (r == null) return;
-        int n = path == PATH_LE ? r.length : 1 + mRandom.nextInt(r.length);
-        to.write(r, 0, n);
-        mHeld[slot] = n == r.length ? null : Arrays.copyOfRange(r, n, r.length);
-    }
-
-    private void receive(int side, int path, ByteArrayOutputStream from) throws ProtocolException {
-        byte[] all = from.toByteArray();
-        if (all.length == 0) return;
-        int n = 1 + mRandom.nextInt(Math.min(all.length, 3000));
-        from.reset();
-        from.write(all, n, all.length - n);
-        mSide[side].input(path, Arrays.copyOf(all, n), n);
+    private fun receive(to: Session, path: Int, from: ByteArrayOutputStream) {
+        val all = from.toByteArray()
+        if (all.isEmpty()) return
+        val n = 1 + random.nextInt(min(all.size, 3000))
+        from.reset()
+        from.write(all, n, all.size - n)
+        to.input(path, all.copyOf(n), n)
     }
 
     @Test
-    public void everyRecordOnce() throws Exception {
-        int ups = 0, downs = 0, resent = 0;
-        for (int round = 0; round < 8; round++) {
-            boolean[] knows = {true, true};
-            int attempt = 0;
-            mOpen = false;
-            Arrays.fill(mHeld, null);
-            for (int i = 0; i < 2; i++) {
-                mSide[i] = session(i);
-                mLe[i] = new ByteArrayOutputStream();
-                mFast[i] = new ByteArrayOutputStream();
-                mNext[i] = mExpect[i] = 0;
+    fun everyRecordOnce() {
+        var ups = 0
+        var downs = 0
+        var resent = 0
+        repeat(8) {
+            val knows = booleanArrayOf(true, true)
+            var attempt = 0
+            open = false
+            held.fill(null)
+            next.fill(0)
+            expect.fill(0)
+            val side = Array(2) { session(it) }
+            val le = Array(2) { ByteArrayOutputStream() }
+            val fast = Array(2) { ByteArrayOutputStream() }
+            var step = 0
+            while (step < 40000 || expect[0] < next[0] || expect[1] < next[1]) {
+                val busy = step < 40000
+                assertTrue(step < 1000000)
+                for (i in 0..1) if (busy && random.nextBoolean() && side[i].mux.ping(next[i])) next[i]++
+                val idle = (0..1).all { knows[it] && !side[it].isFast && !side[it].isResuming }
+                if (busy && !open && idle && random.nextInt(300) == 0) {
+                    attempt = attempt % 255 + 1
+                    for (i in 0..1) {
+                        side[i].attempt = attempt
+                        side[i].fastOpen()
+                        side[i].fastUp()
+                        fast[i].reset()
+                        held[2 * i + PATH_FAST] = null
+                    }
+                    open = true
+                    ups++
+                }
+                if (open && random.nextInt(if (busy) 1000 else 60) == 0) {
+                    open = false
+                    knows.fill(false)
+                    downs++
+                }
+                for (i in 0..1)
+                    if (!open && !knows[i] && random.nextInt(20) == 0) {
+                        knows[i] = true
+                        side[i].fastDown()
+                    }
+                if (random.nextInt(3) == 0)
+                    for (i in 0..1) {
+                        send(side[i], i, PATH_LE, le[i])
+                        receive(side[1 - i], PATH_LE, le[i])
+                    }
+                for (i in 0..1) {
+                    if (!open) break
+                    send(side[i], i, PATH_FAST, fast[i])
+                    receive(side[1 - i], PATH_FAST, fast[i])
+                }
+                step++
             }
-            for (int step = 0; step < 40000 || mExpect[0] < mNext[0] || mExpect[1] < mNext[1]; step++) {
-                boolean busy = step < 40000;
-                assertTrue(step < 1000000);
-                for (int i = 0; i < 2; i++)
-                    if (busy && mRandom.nextBoolean() && mSide[i].mux.ping(mNext[i])) mNext[i]++;
-                boolean idle = true;
-                for (int i = 0; i < 2; i++) idle &= knows[i] && !mSide[i].isFast() && !mSide[i].isResuming();
-                if (busy && !mOpen && idle && mRandom.nextInt(300) == 0) {
-                    attempt = attempt % 255 + 1;
-                    for (int i = 0; i < 2; i++) {
-                        mSide[i].setAttempt(attempt);
-                        mSide[i].fastOpen();
-                        mSide[i].fastUp();
-                        mFast[i].reset();
-                        mHeld[2 * i + PATH_FAST] = null;
-                    }
-                    mOpen = true;
-                    ups++;
-                }
-                if (mOpen && mRandom.nextInt(busy ? 1000 : 60) == 0) {
-                    mOpen = false;
-                    knows[0] = knows[1] = false;
-                    downs++;
-                }
-                for (int i = 0; i < 2; i++)
-                    if (!mOpen && !knows[i] && mRandom.nextInt(20) == 0) {
-                        knows[i] = true;
-                        mSide[i].fastDown();
-                    }
-                if (mRandom.nextInt(3) == 0)
-                    for (int i = 0; i < 2; i++) {
-                        send(i, PATH_LE, mLe[i]);
-                        receive(1 - i, PATH_LE, mLe[i]);
-                    }
-                for (int i = 0; i < 2 && mOpen; i++) {
-                    send(i, PATH_FAST, mFast[i]);
-                    receive(1 - i, PATH_FAST, mFast[i]);
-                }
-            }
-            resent += mSide[0].resent + mSide[1].resent;
+            resent += side[0].resent + side[1].resent
         }
-        assertTrue(ups > 50 && downs > 50 && resent > 50);
+        assertTrue(ups > 50 && downs > 50 && resent > 50)
     }
 
     @Test
-    public void tooMuchAhead() throws Exception {
-        Session s = session(0);
-        s.setAttempt(1);
-        s.fastUp();
-        byte[] r = new byte[Protocol.RECORD_HEADER + 1000];
-        Protocol.put16(r, 0, 1000);
-        for (int i = 1; i < 1000; i++) {
-            Protocol.put16(r, 2, i);
+    fun tooMuchAhead() {
+        val s = session(0)
+        s.attempt = 1
+        s.fastUp()
+        val r = ByteArray(RECORD_HEADER + 1000)
+        r.put16(0, 1000)
+        for (i in 1 until 1000) {
+            r.put16(2, i)
             try {
-                s.input(PATH_FAST, r, r.length);
-            } catch (ProtocolException e) {
-                assertEquals("too much ahead", e.getMessage());
-                assertTrue(i > 100 && i < 200);
-                return;
+                s.input(PATH_FAST, r, r.size)
+            } catch (e: ProtocolException) {
+                assertEquals("too much ahead", e.message)
+                assertTrue(i in 101..199)
+                return
             }
         }
-        fail();
+        fail()
     }
 
     /** Anything on both paths ends in an exception or not at all */
     @Test
-    public void fuzz() {
-        for (int round = 0; round < 100000; round++) {
-            Session s = session(0);
-            if (mRandom.nextBoolean()) s.setAttempt(1);
-            if (mRandom.nextBoolean()) s.fastUp();
-            try {
-                for (int i = 0; i < 6; i++) {
-                    byte[] r = new byte[4 + 1 + mRandom.nextInt(40)];
-                    mRandom.nextBytes(r);
-                    Protocol.put16(r, 0, (mRandom.nextBoolean() ? Protocol.RECORD_CONTROL : 0) | (r.length - 4));
-                    Protocol.put16(r, 2, mRandom.nextInt(3));
-                    r[4] = (byte) mRandom.nextInt(20);
-                    s.input(mRandom.nextInt(2), r, mRandom.nextInt(8) == 0 ? mRandom.nextInt(r.length) : r.length);
-                    if (mRandom.nextInt(5) == 0) s.fastDown();
-                    s.output(mRandom.nextInt(2));
-                }
-            } catch (ProtocolException ignored) {
+    fun fuzz() = repeat(100000) {
+        val s = session(0)
+        if (random.nextBoolean()) s.attempt = 1
+        if (random.nextBoolean()) s.fastUp()
+        try {
+            repeat(6) {
+                val r = ByteArray(4 + 1 + random.nextInt(40))
+                random.nextBytes(r)
+                r.put16(0, (if (random.nextBoolean()) RECORD_CONTROL else 0) or (r.size - 4))
+                r.put16(2, random.nextInt(3))
+                r[4] = random.nextInt(20).toByte()
+                s.input(random.nextInt(2), r, if (random.nextInt(8) == 0) random.nextInt(r.size) else r.size)
+                if (random.nextInt(5) == 0) s.fastDown()
+                s.output(random.nextInt(2))
             }
+        } catch (_: ProtocolException) {
         }
     }
 }

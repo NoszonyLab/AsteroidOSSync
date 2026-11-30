@@ -16,471 +16,459 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-package org.asteroidos.sync.internet;
+package org.asteroidos.sync.internet
 
-import static org.asteroidos.sync.internet.Protocol.*;
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertNull;
-import static org.junit.Assert.assertTrue;
-import static org.junit.Assert.fail;
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.util.Random
+import kotlin.math.min
 
-import org.junit.Test;
+class MuxTest {
+    private val random = Random(1)
+    private val incoming = ArrayList<MuxStream>()
+    private val log = ArrayList<String>()
+    private var watch = Watch()
+    private var session = session(2048)
+    private val mux: Mux
+        get() = session.mux
 
-import java.io.ByteArrayOutputStream;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.List;
-import java.util.Random;
+    private fun session(mtu: Int) = Session(mtu, 0, object : Mux.Events {
+        override fun online() {
+            log.add("online")
+        }
 
-public class MuxTest {
-    private final Random mRandom = new Random(1);
-    private final List<MuxStream> mIncoming = new ArrayList<>();
-    private final List<String> mLog = new ArrayList<>();
-    private Watch mWatch = new Watch();
-    private Session mSession = session(2048);
-    private Mux mMux = mSession.mux;
+        override fun incoming(stream: MuxStream, address: ByteArray?, port: Int, bytes: Long) {
+            incoming.add(stream)
+            log.add("incoming ${stream.kind} " + if (address == null) bytes else "${address.contentToString()}:$port")
+            stream.end = LogEnd()
+        }
 
-    private Session session(int mtu) {
-        return new Session(mtu, 0, new Mux.Events() {
-            @Override
-            public void online() {
-                mLog.add("online");
-            }
+        override fun dns(id: Int, query: ByteArray) {
+            log.add("dns $id ${query.size}")
+        }
 
-            @Override
-            public void incoming(MuxStream stream, byte[] address, int port, long bytes) {
-                mIncoming.add(stream);
-                mLog.add("incoming " + stream.kind + " " + (address == null ? bytes : Arrays.toString(address) + ":" + port));
-                stream.end = new LogEnd();
-            }
+        override fun pong(cookie: Long) {
+            log.add("pong $cookie")
+        }
+    }) { _, type, _ -> log.add("control $type") }
 
-            @Override
-            public void dns(int id, byte[] query) {
-                mLog.add("dns " + id + " " + query.length);
-            }
-
-            @Override
-            public void pong(long cookie) {
-                mLog.add("pong " + cookie);
-            }
-        }, (path, type, data) -> mLog.add("control " + type));
+    private fun reset(mtu: Int) {
+        session = session(mtu)
     }
 
-    private void reset(int mtu) {
-        mSession = session(mtu);
-        mMux = mSession.mux;
-    }
+    private inner class LogEnd : StreamEnd {
+        val got = ByteArrayOutputStream()
+        var take = Int.MAX_VALUE
 
-    private class LogEnd implements StreamEnd {
-        final ByteArrayOutputStream got = new ByteArrayOutputStream();
-        int take = Integer.MAX_VALUE;
-
-        @Override
-        public int write(byte[] data, int off, int len) {
-            int n = take < 0 ? -1 : Math.min(take, len);
-            if (n > 0) got.write(data, off, n);
-            return n;
+        override fun write(data: ByteArray, off: Int, len: Int): Int {
+            val n = if (take < 0) -1 else min(take, len)
+            if (n > 0) got.write(data, off, n)
+            return n
         }
 
-        @Override
-        public void fin() {
-            mLog.add("fin");
+        override fun fin() {
+            log.add("fin")
         }
 
-        @Override
-        public void datagram(byte[] data) {
-            mLog.add("datagram " + data.length);
+        override fun datagram(data: ByteArray) {
+            log.add("datagram ${data.size}")
         }
 
-        @Override
-        public void opened(int code) {
-            mLog.add("opened " + code);
+        override fun opened(code: Int) {
+            log.add("opened $code")
         }
 
-        @Override
-        public void closed(int code) {
-            mLog.add("closed " + code);
+        override fun closed(code: Int) {
+            log.add("closed $code")
         }
     }
 
-    private void input() throws ProtocolException {
-        byte[] r = mWatch.record();
-        mSession.input(Session.PATH_LE, r, r.length);
+    private fun input() {
+        val r = watch.record()
+        session.input(Session.PATH_LE, r, r.size)
     }
 
-    private List<Watch.Frame> output() throws ProtocolException {
-        List<Watch.Frame> out = new ArrayList<>();
-        for (byte[] r; (r = mSession.output(Session.PATH_LE)) != null; ) out.addAll(mWatch.read(r, r.length));
-        return out;
+    private fun output(): List<Watch.Frame> {
+        val out = ArrayList<Watch.Frame>()
+        while (true) out.addAll(watch.read(session.output(Session.PATH_LE) ?: return out))
     }
 
-    private void fresh() throws ProtocolException {
-        mWatch = new Watch();
-        reset(2048);
-        mIncoming.clear();
-        mWatch.hello(65536, 32);
-        input();
-        output();
-        mLog.clear();
+    private fun fresh() {
+        watch = Watch()
+        reset(2048)
+        incoming.clear()
+        watch.hello(65536, 32)
+        input()
+        output()
+        log.clear()
     }
 
-    private MuxStream opened() throws ProtocolException {
-        fresh();
-        mWatch.open(KIND_TCP, 1, 80, 1, 2, 3, 4);
-        input();
-        MuxStream s = mIncoming.get(0);
-        s.accept();
-        assertEquals(OPEN_OK, output().get(0).type);
-        return s;
+    private fun opened(): MuxStream {
+        fresh()
+        watch.open(KIND_TCP, 1, 80, 1, 2, 3, 4)
+        input()
+        val s = incoming[0]
+        s.accept()
+        assertEquals(OPEN_OK, output()[0].type)
+        return s
     }
 
-    private void dies(String why) {
+    private fun dies(why: String) {
         try {
-            input();
-            fail("survived, not: " + why);
-        } catch (ProtocolException e) {
-            assertEquals(why, e.getMessage());
+            input()
+        } catch (e: ProtocolException) {
+            assertEquals(why, e.message)
+            return
         }
+        fail("survived, not: $why")
     }
 
-    private static byte pattern(int i, int salt) {
-        return (byte) (i * 7 + (i >> 8) + salt);
-    }
+    private fun pattern(i: Int, salt: Int): Byte = (i * 7 + (i shr 8) + salt).toByte()
 
     /** Streams in both directions, with ends and a watch of random speed */
     @Test
-    public void transfers() throws Exception {
-        for (int round = 0; round < 10; round++) {
-            fresh();
-            int n = 20, size = 20000 + mRandom.nextInt(60000);
-            int[] sent = new int[n], got = new int[n], window = new int[n], unacked = new int[n], local = new int[n];
-            boolean[] finSent = new boolean[n], finGot = new boolean[n], closed = new boolean[n];
-            for (int i = 0; i < n; i++) mWatch.open(KIND_TCP, 2 * i + 1, 80, 1, 2, 3, 4);
-            input();
-            Arrays.fill(window, WINDOW_SIZE);
-            int[] received = new int[n];
-            for (int i = 0; i < n; i++) {
-                int k = i;
-                MuxStream s = mIncoming.get(i);
-                s.end = new StreamEnd() {
-                    @Override
-                    public int write(byte[] data, int off, int len) {
-                        int w = mRandom.nextInt(len + 1);
-                        for (int j = 0; j < w; j++) assertEquals(pattern(received[k]++, 3), data[off + j]);
-                        return w;
-                    }
+    fun transfers() = repeat(10) {
+        fresh()
+        val n = 20
+        val size = 20000 + random.nextInt(60000)
+        val sent = IntArray(n)
+        val got = IntArray(n)
+        val unacked = IntArray(n)
+        val local = IntArray(n)
+        val received = IntArray(n)
+        val finSent = BooleanArray(n)
+        val finGot = BooleanArray(n)
+        val closed = BooleanArray(n)
+        val window = IntArray(n) { WINDOW_SIZE }
+        for (i in 0 until n) watch.open(KIND_TCP, 2 * i + 1, 80, 1, 2, 3, 4)
+        input()
+        for (k in 0 until n) {
+            val s = incoming[k]
+            s.end = object : StreamEnd {
+                override fun write(data: ByteArray, off: Int, len: Int): Int {
+                    val w = random.nextInt(len + 1)
+                    for (j in 0 until w) assertEquals(pattern(received[k]++, 3), data[off + j])
+                    return w
+                }
 
-                    @Override
-                    public int read(byte[] out, int off, int len) {
-                        if (local[k] == size) return -1;
-                        if (mRandom.nextInt(4) == 0) return 0;
-                        int r = 1 + mRandom.nextInt(Math.min(len, size - local[k]));
-                        for (int j = 0; j < r; j++) out[off + j] = pattern(local[k]++, 5);
-                        return r;
-                    }
+                override fun read(out: ByteArray, off: Int, len: Int): Int {
+                    if (local[k] == size) return -1
+                    if (random.nextInt(4) == 0) return 0
+                    val r = 1 + random.nextInt(min(len, size - local[k]))
+                    for (j in 0 until r) out[off + j] = pattern(local[k]++, 5)
+                    return r
+                }
 
-                    @Override
-                    public void closed(int code) {
-                        assertEquals(OK, code);
-                        assertFalse(closed[k]);
-                        closed[k] = true;
-                    }
-                };
-                s.accept();
+                override fun closed(code: Int) {
+                    assertEquals(OK, code)
+                    assertFalse(closed[k])
+                    closed[k] = true
+                }
             }
-            int left = n, steps = 0;
-            while (left > 0) {
-                assertTrue(++steps < 100000);
-                byte[] r = mSession.output(Session.PATH_LE);
-                if (r != null)
-                    for (Watch.Frame f : mWatch.read(r, r.length)) {
-                        int k = f.id / 2;
-                        if (f.type == DATA) {
-                            assertTrue(f.data.length <= MAX_DATA);
-                            for (byte b : f.data) assertEquals(pattern(got[k]++, 5), b);
-                            unacked[k] += f.data.length;
-                            assertTrue(unacked[k] <= 65536);
-                        } else if (f.type == WINDOW) {
-                            window[k] += get32(f.data, 0);
-                            assertTrue(window[k] <= WINDOW_SIZE);
-                        } else if (f.type == FIN) {
-                            assertFalse(finGot[k]);
-                            finGot[k] = true;
-                        } else {
-                            assertEquals(OPEN_OK, f.type);
+            s.accept()
+        }
+        var left = n
+        var steps = 0
+        while (left > 0) {
+            assertTrue(++steps < 100000)
+            val r = session.output(Session.PATH_LE)
+            if (r != null)
+                for (f in watch.read(r)) {
+                    val k = f.id / 2
+                    when (f.type) {
+                        DATA -> {
+                            assertTrue(f.data.size <= MAX_DATA)
+                            for (b in f.data) assertEquals(pattern(got[k]++, 5), b)
+                            unacked[k] += f.data.size
+                            assertTrue(unacked[k] <= 65536)
                         }
-                    }
-                for (int k = 0; k < n && mWatch.size() < 900; k++) {
-                    if (unacked[k] > 0 && mRandom.nextInt(3) == 0) {
-                        mWatch.window(2 * k + 1, unacked[k]);
-                        unacked[k] = 0;
-                    }
-                    int len = Math.min(Math.min(1 + mRandom.nextInt(900), window[k]), size - sent[k]);
-                    if (len > 0) {
-                        byte[] d = new byte[len];
-                        for (int j = 0; j < len; j++) d[j] = pattern(sent[k]++, 3);
-                        window[k] -= len;
-                        mWatch.frame(DATA, 2 * k + 1, d);
-                    } else if (sent[k] == size && !finSent[k]) {
-                        finSent[k] = true;
-                        mWatch.frame(FIN, 2 * k + 1);
+                        WINDOW -> {
+                            window[k] += f.data.get32(0)
+                            assertTrue(window[k] <= WINDOW_SIZE)
+                        }
+                        FIN -> {
+                            assertFalse(finGot[k])
+                            finGot[k] = true
+                        }
+                        else -> assertEquals(OPEN_OK, f.type)
                     }
                 }
-                if (!mWatch.isEmpty()) input();
-                left = 0;
-                for (MuxStream s : new ArrayList<>(mMux.streams())) {
-                    left++;
-                    s.readable();
-                    s.writable();
+            for (k in 0 until n) {
+                if (watch.size >= 900) break
+                if (unacked[k] > 0 && random.nextInt(3) == 0) {
+                    watch.window(2 * k + 1, unacked[k])
+                    unacked[k] = 0
+                }
+                val len = min(min(1 + random.nextInt(900), window[k]), size - sent[k])
+                if (len > 0) {
+                    val d = ByteArray(len) { pattern(sent[k]++, 3) }
+                    window[k] -= len
+                    watch.frame(DATA, 2 * k + 1, *d)
+                } else if (sent[k] == size && !finSent[k]) {
+                    finSent[k] = true
+                    watch.frame(FIN, 2 * k + 1)
                 }
             }
-            for (int k = 0; k < n; k++) {
-                assertTrue(closed[k] && finGot[k]);
-                assertEquals(size, received[k]);
-                assertEquals(size, got[k]);
+            if (!watch.isEmpty) input()
+            left = 0
+            for (s in ArrayList(mux.streams)) {
+                left++
+                s.readable()
+                s.writable()
             }
+        }
+        for (k in 0 until n) {
+            assertTrue(closed[k] && finGot[k])
+            assertEquals(size, received[k])
+            assertEquals(size, got[k])
         }
     }
 
     @Test
-    public void violations() throws Exception {
-        mWatch.frame(PING, 0, new byte[8]);
-        dies("no hello");
-        mWatch = new Watch();
-        reset(2048);
-        mWatch.frame(HELLO, 0, (byte) 2, (byte) 0, (byte) 1, (byte) 0, (byte) 0, (byte) 0, (byte) 1);
-        dies("other version");
-        mWatch = new Watch();
-        reset(2048);
-        mWatch.hello(0, 1);
-        dies("bad hello");
-        fresh();
-        mWatch.hello(1, 1);
-        dies("unknown frame");
-        opened();
-        ((LogEnd) mIncoming.get(0).end).take = 0;
-        for (int i = 0; i < WINDOW_SIZE; i += 1024) {
-            mWatch.frame(DATA, 1, new byte[1024]);
-            input();
+    fun violations() {
+        watch.frame(PING, 0, *ByteArray(8))
+        dies("no hello")
+        watch = Watch()
+        reset(2048)
+        watch.frame(HELLO, 0, 2, 0, 1, 0, 0, 0, 1)
+        dies("other version")
+        watch = Watch()
+        reset(2048)
+        watch.hello(0, 1)
+        dies("bad hello")
+        fresh()
+        watch.hello(1, 1)
+        dies("unknown frame")
+        opened()
+        (incoming[0].end as LogEnd).take = 0
+        repeat(WINDOW_SIZE / 1024) {
+            watch.frame(DATA, 1, *ByteArray(1024))
+            input()
         }
-        mWatch.frame(DATA, 1, new byte[1]);
-        dies("window exceeded");
-        fresh();
-        mWatch.open(KIND_TCP, 1, 80, 1, 2, 3, 4).frame(DATA, 1, new byte[1]);
-        dies("data before the stream is open");
-        opened();
-        mWatch.frame(FIN, 1).frame(FIN, 1);
-        dies("bad end");
-        opened();
-        mWatch.window(1, -1);
-        dies("window overflow");
-        opened();
-        mWatch.frame(DATA, 1);
-        dies("bad length");
-        opened();
-        mWatch.frame(DATA, 1, new byte[1025]);
-        dies("bad length");
-        opened();
-        mWatch.frame(DGRAM, 1, new byte[10]);
-        dies("datagram on a stream");
-        opened();
-        mWatch.frame(OPEN_OK, 1);
-        dies("opened twice");
-        opened();
-        mWatch.open(KIND_TCP, 1, 80, 1, 2, 3, 4);
-        dies("bad stream id");
-        fresh();
-        mWatch.open(KIND_TCP, 2, 80, 1, 2, 3, 4);
-        dies("bad stream id");
-        fresh();
-        mWatch.frame(0x50, 0);
-        dies("unknown frame");
-        fresh();
-        mWatch.frame(0x80, 0, new byte[3]);
-        input();
-        mWatch.frame(CLOSE, 0, new byte[1]);
-        dies("closed by the watch");
-        fresh();
-        byte[] r = mWatch.frame(PING, 0, new byte[8]).record();
-        r[0] = 0;
-        r[1] = 12;
+        watch.frame(DATA, 1, 0)
+        dies("window exceeded")
+        fresh()
+        watch.open(KIND_TCP, 1, 80, 1, 2, 3, 4).frame(DATA, 1, 0)
+        dies("data before the stream is open")
+        opened()
+        watch.frame(FIN, 1).frame(FIN, 1)
+        dies("bad end")
+        opened()
+        watch.window(1, -1)
+        dies("window overflow")
+        opened()
+        watch.frame(DATA, 1)
+        dies("bad length")
+        opened()
+        watch.frame(DATA, 1, *ByteArray(1025))
+        dies("bad length")
+        opened()
+        watch.frame(DGRAM, 1, *ByteArray(10))
+        dies("datagram on a stream")
+        opened()
+        watch.frame(OPEN_OK, 1)
+        dies("opened twice")
+        opened()
+        watch.open(KIND_TCP, 1, 80, 1, 2, 3, 4)
+        dies("bad stream id")
+        fresh()
+        watch.open(KIND_TCP, 2, 80, 1, 2, 3, 4)
+        dies("bad stream id")
+        fresh()
+        watch.frame(0x50, 0)
+        dies("unknown frame")
+        fresh()
+        watch.frame(0x80, 0, *ByteArray(3))
+        input()
+        watch.frame(CLOSE, 0, 0)
+        dies("closed by the watch")
+        fresh()
+        val r = watch.frame(PING, 0, *ByteArray(8)).record()
+        r.put16(0, 12)
         try {
-            mSession.input(Session.PATH_LE, r, 16);
-            fail();
-        } catch (ProtocolException e) {
-            assertEquals("truncated frame", e.getMessage());
+            session.input(Session.PATH_LE, r, 16)
+        } catch (e: ProtocolException) {
+            assertEquals("truncated frame", e.message)
+            return
         }
+        fail()
     }
 
     /** A larger window is granted to streams that are open, and to no others */
     @Test
-    public void windowGrows() throws Exception {
-        fresh();
-        mMux.setWindow(WINDOW_FAST);
-        mWatch.open(KIND_TCP, 1, 80, 1, 2, 3, 4).open(KIND_UDP, 3, 80, 1, 2, 3, 4);
-        input();
-        assertTrue(output().isEmpty());
-        mIncoming.get(0).accept();
-        mIncoming.get(1).accept();
-        List<Watch.Frame> f = output();
-        assertEquals(3, f.size());
-        assertEquals(WINDOW, f.get(2).type);
-        assertEquals(WINDOW_FAST - WINDOW_SIZE, get32(f.get(2).data, 0));
+    fun windowGrows() {
+        fresh()
+        mux.window = WINDOW_FAST
+        watch.open(KIND_TCP, 1, 80, 1, 2, 3, 4).open(KIND_UDP, 3, 80, 1, 2, 3, 4)
+        input()
+        assertTrue(output().isEmpty())
+        incoming[0].accept()
+        incoming[1].accept()
+        var f = output()
+        assertEquals(3, f.size)
+        assertEquals(WINDOW, f[2].type)
+        assertEquals(WINDOW_FAST - WINDOW_SIZE, f[2].data.get32(0))
         // and shrinks by not being granted again
-        mMux.setWindow(WINDOW_SIZE);
-        for (int i = 0; i < 50; i++) {
-            mWatch.frame(DATA, 1, new byte[1024]);
-            input();
+        mux.window = WINDOW_SIZE
+        repeat(50) {
+            watch.frame(DATA, 1, *ByteArray(1024))
+            input()
         }
-        assertTrue(output().isEmpty());
-        for (int i = 0; i < 6; i++) {
-            mWatch.frame(DATA, 1, new byte[1024]);
-            input();
+        assertTrue(output().isEmpty())
+        repeat(6) {
+            watch.frame(DATA, 1, *ByteArray(1024))
+            input()
         }
-        f = output();
-        assertEquals(WINDOW_SIZE / 2, get32(f.get(0).data, 0));
+        f = output()
+        assertEquals(WINDOW_SIZE / 2, f[0].data.get32(0))
     }
 
     @Test
-    public void lostRecord() throws Exception {
-        fresh();
-        mWatch.frame(PING, 0, new byte[8]).record();
-        mWatch.frame(PING, 0, new byte[8]);
-        dies("record lost");
+    fun lostRecord() {
+        fresh()
+        watch.frame(PING, 0, *ByteArray(8)).record()
+        watch.frame(PING, 0, *ByteArray(8))
+        dies("record lost")
     }
 
     @Test
-    public void opens() throws Exception {
-        fresh();
-        mWatch.open(KIND_TCP, 1, 443, 1, 2, 3, 4).open(KIND_UDP, 3, 53, 0x20, 1, 0xd, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1)
-                .openTest(KIND_SOURCE, 5, -1);
-        input();
-        assertEquals(Arrays.asList("incoming 1 [1, 2, 3, 4]:443",
-                "incoming 2 [32, 1, 13, -72, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]:53", "incoming 3 4294967295"), mLog);
+    fun opens() {
+        fresh()
+        watch.open(KIND_TCP, 1, 443, 1, 2, 3, 4)
+            .open(KIND_UDP, 3, 53, 0x20, 1, 0xd, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1)
+            .openTest(KIND_SOURCE, 5, -1)
+        input()
+        assertEquals(listOf("incoming 1 [1, 2, 3, 4]:443",
+            "incoming 2 [32, 1, 13, -72, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]:53", "incoming 3 4294967295"), log)
         // no port, no such kind, odd addresses
-        fresh();
-        mWatch.open(KIND_TCP, 1, 0, 1, 2, 3, 4).open(9, 3, 80, 1, 2, 3, 4).open(KIND_TCP, 5, 80, 1, 2, 3)
-                .frame(OPEN, 7).frame(OPEN, 9, (byte) KIND_SINK);
-        input();
-        assertTrue(mLog.isEmpty());
-        List<Watch.Frame> f = output();
-        assertEquals(5, f.size());
-        for (Watch.Frame x : f) assertTrue(x.type == OPEN_FAIL && x.data[0] == DENIED);
+        fresh()
+        watch.open(KIND_TCP, 1, 0, 1, 2, 3, 4).open(9, 3, 80, 1, 2, 3, 4).open(KIND_TCP, 5, 80, 1, 2, 3)
+            .frame(OPEN, 7).frame(OPEN, 9, KIND_SINK.toByte())
+        input()
+        assertTrue(log.isEmpty())
+        var f = output()
+        assertEquals(5, f.size)
+        for (x in f) assertTrue(x.type == OPEN_FAIL && x.data[0].toInt() == DENIED)
         // the limit
-        fresh();
-        for (int i = 0; i < STREAMS + 1; i++) mWatch.open(KIND_UDP, 2 * i + 1, 80, 1, 2, 3, 4);
-        input();
-        f = output();
-        assertEquals(1, f.size());
-        assertEquals(LIMIT, f.get(0).data[0]);
+        fresh()
+        for (i in 0..STREAMS) watch.open(KIND_UDP, 2 * i + 1, 80, 1, 2, 3, 4)
+        input()
+        f = output()
+        assertEquals(1, f.size)
+        assertEquals(LIMIT, f[0].data[0].toInt())
     }
 
     @Test
-    public void endings() throws Exception {
-        MuxStream s = opened();
-        mWatch.frame(RESET, 1, (byte) ABORT).frame(DATA, 1, new byte[3]);
-        input();
-        assertEquals(Arrays.asList("incoming 1 [1, 2, 3, 4]:80", "closed 7"), mLog);
-        s.reset(ABORT);
-        assertTrue(output().isEmpty());
+    fun endings() {
+        var s = opened()
+        watch.frame(RESET, 1, ABORT.toByte()).frame(DATA, 1, *ByteArray(3))
+        input()
+        assertEquals(listOf("incoming 1 [1, 2, 3, 4]:80", "closed 7"), log)
+        s.reset(ABORT)
+        assertTrue(output().isEmpty())
 
-        opened();
-        ((LogEnd) mIncoming.get(0).end).take = -1;
-        mWatch.frame(DATA, 1, new byte[3]).frame(DATA, 1, new byte[3]);
-        input();
-        assertEquals("closed 7", mLog.get(1));
-        assertEquals(2, mLog.size());
-        assertEquals(RESET, output().get(0).type);
+        opened()
+        (incoming[0].end as LogEnd).take = -1
+        watch.frame(DATA, 1, *ByteArray(3)).frame(DATA, 1, *ByteArray(3))
+        input()
+        assertEquals("closed 7", log[1])
+        assertEquals(2, log.size)
+        assertEquals(RESET, output()[0].type)
 
-        s = opened();
-        s.refuse(REFUSED); // too late
-        assertTrue(s.live);
-        mMux.shutdown(LINK);
-        assertEquals("closed 8", mLog.get(mLog.size() - 1));
-        assertTrue(mMux.streams().isEmpty());
-        assertNull(mMux.openTest(KIND_SINK, 1, new LogEnd()));
+        s = opened()
+        s.refuse(REFUSED) // too late
+        assertTrue(s.live)
+        mux.shutdown(LINK)
+        assertEquals("closed 8", log.last())
+        assertTrue(mux.streams.isEmpty())
+        assertNull(mux.openTest(KIND_SINK, 1, LogEnd()))
 
-        fresh();
-        MuxStream t = mMux.openTest(KIND_SINK, 5, new LogEnd());
-        assertNotNull(t);
-        assertEquals(0, t.id % 2);
-        assertEquals(OPEN, output().get(0).type);
-        mWatch.frame(OPEN_FAIL, t.id, (byte) DENIED);
-        input();
-        assertEquals("opened 4", mLog.get(0));
-        assertFalse(t.live);
+        fresh()
+        val t = mux.openTest(KIND_SINK, 5, LogEnd())
+        assertNotNull(t)
+        assertEquals(0, t!!.id % 2)
+        assertEquals(OPEN, output()[0].type)
+        watch.frame(OPEN_FAIL, t.id, DENIED.toByte())
+        input()
+        assertEquals("opened 4", log[0])
+        assertFalse(t.live)
     }
 
     @Test
-    public void smallMtu() throws Exception {
-        mWatch = new Watch();
-        reset(512);
-        mWatch.hello(65536, 32);
-        input();
-        output();
-        assertFalse(mMux.dnsReply(1, new byte[504]));
-        assertTrue(mMux.dnsReply(2, new byte[503]));
-        byte[] r = mSession.output(Session.PATH_LE);
-        assertEquals(512, r.length);
-        assertNull(mSession.output(Session.PATH_LE));
+    fun smallMtu() {
+        watch = Watch()
+        reset(512)
+        watch.hello(65536, 32)
+        input()
+        output()
+        assertFalse(mux.dnsReply(1, ByteArray(504)))
+        assertTrue(mux.dnsReply(2, ByteArray(503)))
+        assertEquals(512, session.output(Session.PATH_LE)!!.size)
+        assertNull(session.output(Session.PATH_LE))
     }
 
     /** What nobody reads must not grow without end */
     @Test
-    public void floods() throws Exception {
-        fresh();
-        for (int i = 0; i < 20000; i++) {
-            mWatch.frame(PING, 0, new byte[8]);
-            input();
+    fun floods() {
+        fresh()
+        repeat(20000) {
+            watch.frame(PING, 0, *ByteArray(8))
+            input()
         }
-        int n = output().size();
-        assertTrue("" + n, n > 100 && n < 5000);
-        fresh();
+        val n = output().size
+        assertTrue("$n", n in 101..4999)
+        fresh()
         try {
-            for (int i = 0; i < 20000; i++) {
-                mWatch.frame(OPEN, 1);
-                input();
+            repeat(20000) {
+                watch.frame(OPEN, 1)
+                input()
             }
-            fail();
-        } catch (ProtocolException e) {
-            assertEquals("control queue full", e.getMessage());
+        } catch (e: ProtocolException) {
+            assertEquals("control queue full", e.message)
+            return
         }
+        fail()
     }
 
     /** Anything at all ends in an exception or not at all */
     @Test
-    public void fuzz() throws Exception {
-        for (int round = 0; round < 60000; round++) {
-            fresh();
-            for (int i = 0; i < 4; i++) {
-                int type = mRandom.nextInt(18);
-                byte[] d = new byte[mRandom.nextInt(mRandom.nextBoolean() ? 10 : 1100)];
-                mRandom.nextBytes(d);
-                if (type == OPEN && d.length > 3) {
-                    d[0] = (byte) mRandom.nextInt(5);
-                    d[3] = 4;
-                }
-                mWatch.frame(type, mRandom.nextInt(6), d);
-                if (mRandom.nextInt(3) == 0 && !mIncoming.isEmpty())
-                    mIncoming.get(mRandom.nextInt(mIncoming.size())).accept();
+    fun fuzz() = repeat(60000) {
+        fresh()
+        repeat(4) {
+            val type = random.nextInt(18)
+            val d = ByteArray(random.nextInt(if (random.nextBoolean()) 10 else 1100))
+            random.nextBytes(d)
+            if (type == OPEN && d.size > 3) {
+                d[0] = random.nextInt(5).toByte()
+                d[3] = 4
             }
-            byte[] r = mWatch.record();
-            for (int i = mRandom.nextInt(3); i > 0; i--) r[mRandom.nextInt(r.length)] = (byte) mRandom.nextInt();
-            try {
-                for (int at = 0, n; at < r.length; at += n) {
-                    n = Math.min(1 + mRandom.nextInt(400), r.length - at);
-                    mSession.input(Session.PATH_LE, Arrays.copyOfRange(r, at, at + n), n);
-                    for (MuxStream s : new ArrayList<>(mMux.streams())) {
-                        if (mRandom.nextBoolean()) s.readable();
-                        if (mRandom.nextBoolean()) s.writable();
-                    }
-                    while (mSession.output(Session.PATH_LE) != null) ;
-                }
-            } catch (ProtocolException ignored) {
-            }
-            mMux.shutdown(LINK);
+            watch.frame(type, random.nextInt(6), *d)
+            if (random.nextInt(3) == 0 && incoming.isNotEmpty()) incoming[random.nextInt(incoming.size)].accept()
         }
+        val r = watch.record()
+        repeat(random.nextInt(3)) { r[random.nextInt(r.size)] = random.nextInt().toByte() }
+        try {
+            var at = 0
+            while (at < r.size) {
+                val n = min(1 + random.nextInt(400), r.size - at)
+                session.input(Session.PATH_LE, r.copyOfRange(at, at + n), n)
+                at += n
+                for (s in ArrayList(mux.streams)) {
+                    if (random.nextBoolean()) s.readable()
+                    if (random.nextBoolean()) s.writable()
+                }
+                while (session.output(Session.PATH_LE) != null) {
+                    // all of it
+                }
+            }
+        } catch (_: ProtocolException) {
+        }
+        mux.shutdown(LINK)
     }
 }

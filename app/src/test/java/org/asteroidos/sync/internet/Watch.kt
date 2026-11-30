@@ -16,134 +16,118 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-package org.asteroidos.sync.internet;
+package org.asteroidos.sync.internet
 
-import static org.asteroidos.sync.internet.Protocol.*;
-import static org.junit.Assert.assertEquals;
-
-import java.io.ByteArrayOutputStream;
-import java.util.ArrayList;
-import java.util.List;
+import org.junit.Assert.assertEquals
+import java.io.ByteArrayOutputStream
 
 /** Records as the watch writes them, frames as it reads them */
-final class Watch {
-    static final class Frame {
-        /** Negative for what is for the session */
-        int type, id;
-        byte[] data;
-    }
+internal class Watch {
+    /** The type is negative for what is for the session */
+    class Frame(val type: Int, val id: Int, val data: ByteArray)
 
-    private final ByteArrayOutputStream mFrames = new ByteArrayOutputStream();
-    private final ByteArrayOutputStream mIn = new ByteArrayOutputStream();
-    private int mSeq, mRxSeq;
+    private val frames = ByteArrayOutputStream()
+    private val input = ByteArrayOutputStream()
+    private var seq = 0
+    private var rxSeq = 0
+
     /** All that has come, of all streams */
-    final ByteArrayOutputStream data = new ByteArrayOutputStream();
+    val data = ByteArrayOutputStream()
+
     /** Records may come twice */
-    boolean again;
+    var again = false
 
-    Watch frame(int type, int id, byte... data) {
-        mFrames.write(type);
-        mFrames.write(id >> 8);
-        mFrames.write(id);
-        mFrames.write(data.length >> 8);
-        mFrames.write(data.length);
-        mFrames.write(data, 0, data.length);
-        return this;
+    val isEmpty: Boolean
+        get() = size == 0
+
+    val size: Int
+        get() = frames.size()
+
+    fun frame(type: Int, id: Int, vararg data: Byte) = apply {
+        frames.write(type)
+        frames.write(id shr 8)
+        frames.write(id)
+        frames.write(data.size shr 8)
+        frames.write(data.size)
+        frames.write(data, 0, data.size)
     }
 
-    Watch hello(int window, int streams) {
-        byte[] p = new byte[7];
-        p[0] = VERSION;
-        put32(p, 1, window);
-        put16(p, 5, streams);
-        return frame(HELLO, 0, p);
+    fun hello(window: Int, streams: Int): Watch {
+        val p = ByteArray(7)
+        p[0] = VERSION.toByte()
+        p.put32(1, window)
+        p.put16(5, streams)
+        return frame(HELLO, 0, *p)
     }
 
-    Watch window(int id, int n) {
-        byte[] p = new byte[4];
-        put32(p, 0, n);
-        return frame(WINDOW, id, p);
+    fun window(id: Int, n: Int): Watch = frame(WINDOW, id, *ByteArray(4).apply { put32(0, n) })
+
+    fun open(kind: Int, id: Int, port: Int, vararg address: Int): Watch {
+        val p = ByteArray(4 + address.size)
+        p[0] = kind.toByte()
+        p.put16(1, port)
+        p[3] = address.size.toByte()
+        for (i in address.indices) p[4 + i] = address[i].toByte()
+        return frame(OPEN, id, *p)
     }
 
-    Watch open(int kind, int id, int port, int... address) {
-        byte[] p = new byte[4 + address.length];
-        p[0] = (byte) kind;
-        put16(p, 1, port);
-        p[3] = (byte) address.length;
-        for (int i = 0; i < address.length; i++) p[4 + i] = (byte) address[i];
-        return frame(OPEN, id, p);
-    }
-
-    Watch openTest(int kind, int id, int bytes) {
-        byte[] p = new byte[5];
-        p[0] = (byte) kind;
-        put32(p, 1, bytes);
-        return frame(OPEN, id, p);
+    fun openTest(kind: Int, id: Int, bytes: Int): Watch {
+        val p = ByteArray(5)
+        p[0] = kind.toByte()
+        p.put32(1, bytes)
+        return frame(OPEN, id, *p)
     }
 
     /** A record for the session itself; confirms everything so far */
-    byte[] control(int type, byte... data) {
-        byte[] r = new byte[5 + data.length];
-        put16(r, 0, RECORD_CONTROL | (1 + data.length));
-        put16(r, 2, mRxSeq);
-        r[4] = (byte) type;
-        System.arraycopy(data, 0, r, 5, data.length);
-        return r;
+    fun control(type: Int, vararg data: Byte): ByteArray {
+        val r = ByteArray(5 + data.size)
+        r.put16(0, RECORD_CONTROL or (1 + data.size))
+        r.put16(2, rxSeq)
+        r[4] = type.toByte()
+        data.copyInto(r, 5)
+        return r
     }
 
     /** One record with the frames so far */
-    byte[] record() {
-        byte[] f = mFrames.toByteArray();
-        byte[] r = new byte[4 + f.length];
-        mFrames.reset();
-        put16(r, 0, f.length);
-        put16(r, 2, mSeq++);
-        System.arraycopy(f, 0, r, 4, f.length);
-        return r;
-    }
-
-    boolean isEmpty() {
-        return mFrames.size() == 0;
-    }
-
-    int size() {
-        return mFrames.size();
+    fun record(): ByteArray {
+        val f = frames.toByteArray()
+        val r = ByteArray(4 + f.size)
+        frames.reset()
+        r.put16(0, f.size)
+        r.put16(2, seq++)
+        f.copyInto(r, 4)
+        return r
     }
 
     /** The frames of the records that are complete */
-    List<Frame> read(byte[] data, int len) {
-        List<Frame> out = new ArrayList<>();
-        mIn.write(data, 0, len);
-        byte[] p = mIn.toByteArray();
-        int at = 0;
-        while (p.length - at >= 4 && p.length - at >= 4 + (get16(p, at) & ~RECORD_CONTROL)) {
-            int end = at + 4 + (get16(p, at) & ~RECORD_CONTROL);
-            if ((get16(p, at) & RECORD_CONTROL) != 0) {
-                Frame f = new Frame();
-                f.type = -p[at + 4];
-                f.data = java.util.Arrays.copyOfRange(p, at + 5, end);
-                out.add(f);
-                at = end;
-                continue;
+    fun read(data: ByteArray): List<Frame> {
+        val out = ArrayList<Frame>()
+        input.write(data, 0, data.size)
+        val p = input.toByteArray()
+        var at = 0
+        while (p.size - at >= 4 && p.size - at >= 4 + (p.get16(at) and RECORD_CONTROL.inv())) {
+            val end = at + 4 + (p.get16(at) and RECORD_CONTROL.inv())
+            if ((p.get16(at) and RECORD_CONTROL) != 0) {
+                out.add(Frame(-p[at + 4], 0, p.copyOfRange(at + 5, end)))
+                at = end
+                continue
             }
-            if (get16(p, at + 2) != (mRxSeq & 0xffff) && again) {
-                at = end;
-                continue;
+            if (p.get16(at + 2) != (rxSeq and 0xffff) && again) {
+                at = end
+                continue
             }
-            assertEquals(mRxSeq++ & 0xffff, get16(p, at + 2));
-            for (at += 4; at < end; ) {
-                Frame f = new Frame();
-                f.type = p[at];
-                f.id = get16(p, at + 1);
-                f.data = java.util.Arrays.copyOfRange(p, at + 5, at + 5 + get16(p, at + 3));
-                at += 5 + f.data.length;
-                out.add(f);
-                if (f.type == DATA) this.data.write(f.data, 0, f.data.length);
+            assertEquals(rxSeq++ and 0xffff, p.get16(at + 2))
+            at += 4
+            while (at < end) {
+                val f = Frame(p[at].toInt(), p.get16(at + 1), p.copyOfRange(at + 5, at + 5 + p.get16(at + 3)))
+                at += 5 + f.data.size
+                out.add(f)
+                if (f.type == DATA) this.data.write(f.data, 0, f.data.size)
             }
-            assertEquals(end, at);
+            assertEquals(end, at)
         }
-        mIn.reset();
-        mIn.write(p, at, p.length - at);
-        return out;
+        input.reset()
+        input.write(p, at, p.size - at)
+        return out
     }
 }
