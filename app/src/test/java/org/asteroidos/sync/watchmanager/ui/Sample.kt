@@ -31,7 +31,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /** A watch for the screens */
-class SampleHost : FieldHost {
+class SampleHost(private val onPick: (Schema.Field) -> Unit = {}) : FieldHost {
     val set = ArrayList<Pair<String, Any>>()
     val acted = ArrayList<Pair<String, Map<String, Any?>>>()
     val picked = ArrayList<String>()
@@ -60,6 +60,7 @@ class SampleHost : FieldHost {
     override fun reload(list: String) = Unit
     override fun pick(field: Schema.Field) {
         picked += field.key
+        onPick(field)
     }
 
     override suspend fun preview(list: String, id: String): ImageBitmap = dial(id.filter { it.isDigit() }.toInt())

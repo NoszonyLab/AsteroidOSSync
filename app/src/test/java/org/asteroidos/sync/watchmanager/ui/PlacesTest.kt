@@ -19,14 +19,19 @@
 package org.asteroidos.sync.watchmanager.ui
 
 import androidx.activity.ComponentActivity
+import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -55,13 +60,12 @@ class PlacesTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
     private val restoration by lazy { StateRestorationTester(compose) }
-    private val host = SampleHost()
     private var schema by mutableStateOf<Schema?>(sampleSchema)
 
     private fun string(id: Int) = RuntimeEnvironment.getApplication().getString(id)
 
     private fun settings() = restoration.setContent {
-        SyncTheme(dynamic = false) { SettingsPages(schema, 104.dp, {}, null, {}) { host } }
+        SyncTheme(dynamic = false) { SettingsPages(schema, 104.dp, {}, { Text("send") }) { onPick -> remember { SampleHost(onPick) } } }
     }
 
     private fun place(text: String): Rect = compose.onNodeWithText(text).fetchSemanticsNode().boundsInRoot
@@ -151,5 +155,47 @@ class PlacesTest {
         val before = place("Forget a network")
         restoration.emulateSavedInstanceStateRestore()
         assertEquals(before, place("Forget a network"))
+    }
+
+    private fun open(page: String) {
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(page))
+        compose.onNodeWithText(page).performClick()
+    }
+
+    @Test
+    fun wallpapersOpenAtOnce() {
+        settings()
+        open("Wallpaper")
+        compose.onNodeWithText("send").assertExists()
+        compose.onAllNodesWithText("Change").assertCountEquals(0)
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("send").assertExists()
+        arrow()
+        compose.onNodeWithText("Display").assertExists()
+    }
+
+    @Test
+    fun facesOpenAtOnceAndLeadBackToTheSettings() {
+        settings()
+        open("Watch face")
+        compose.onAllNodesWithText("Change").assertCountEquals(0)
+        compose.onAllNodesWithText("send").assertCountEquals(0)
+        compose.onAllNodesWithText("Digital Rings").onFirst().assertExists()
+        compose.waitForIdle()
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithText("Display").assertExists()
+    }
+
+    /** A face among other settings is still chosen behind its button */
+    @Test
+    fun theNightstandFaceKeepsItsPage() {
+        settings()
+        open("Nightstand")
+        compose.onNodeWithText("Change").performScrollTo().performClick()
+        compose.onAllNodesWithText("Circle Shades").onFirst().assertExists()
+        arrow()
+        compose.onNodeWithText("Change").assertExists()
+        arrow()
+        compose.onNodeWithText("Display").assertExists()
     }
 }

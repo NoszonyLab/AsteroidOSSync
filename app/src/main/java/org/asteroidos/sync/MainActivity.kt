@@ -146,7 +146,7 @@ class MainActivity : ComponentActivity() {
                 )
                 WatchTab.FACES -> FacesTab(bottomSpace)
                 WatchTab.APPS -> AppsTab(bottomSpace, pickers.choosePackage)
-                WatchTab.SETTINGS -> SettingsTab(bottomSpace, pickers.choosePicture) { if (WatchTab.FACES in tabs) chosen = WatchTab.FACES }
+                WatchTab.SETTINGS -> SettingsTab(bottomSpace, pickers.choosePicture)
             } }
         }
     }

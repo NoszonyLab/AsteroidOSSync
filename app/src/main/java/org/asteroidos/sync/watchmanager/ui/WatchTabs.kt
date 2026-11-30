@@ -43,7 +43,6 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -68,6 +67,9 @@ import org.asteroidos.sync.watchmanager.model.Wallpapers
 import org.asteroidos.sync.watchmanager.protocol.Schema
 
 private const val FACE = "face.current"
+
+/** Pages with only one of these open as the pictures themselves */
+private val pictures = setOf(Wallpapers.KEY, FACE)
 
 /** Pages with values that the watch does not tell when they change */
 private val moving = setOf("time", "date", "about")
@@ -163,7 +165,7 @@ fun FacesTab(bottomSpace: Dp) {
 }
 
 @Composable
-fun SettingsTab(bottomSpace: Dp, onPicture: () -> Unit, onFaces: () -> Unit) {
+fun SettingsTab(bottomSpace: Dp, onPicture: () -> Unit) {
     val manager = manager()
     val schema by manager.settings.schema.collectAsState()
     val hasFiles by manager.hasFiles.collectAsState()
@@ -172,7 +174,7 @@ fun SettingsTab(bottomSpace: Dp, onPicture: () -> Unit, onFaces: () -> Unit) {
         { WallpaperSend(state, manager.wallpapers::cancel, manager.wallpapers::dismiss, onPicture) }
     }
     WithFailures(manager, bottomSpace) {
-        SettingsPages(schema, bottomSpace, manager.settings::refresh, send, onFaces) { onPick -> remember(manager, onPick) { ManagerHost(manager, onPick) } }
+        SettingsPages(schema, bottomSpace, manager.settings::refresh, send) { onPick -> remember(manager, onPick) { ManagerHost(manager, onPick) } }
     }
 }
 
@@ -183,21 +185,21 @@ fun SettingsPages(
     bottomSpace: Dp,
     onRefresh: () -> Unit,
     send: (@Composable () -> Unit)?,
-    onFaces: () -> Unit,
     rememberHost: @Composable ((Schema.Field) -> Unit) -> FieldHost,
 ) {
     var pageId by rememberSaveable { mutableStateOf<String?>(null) }
     var picking by rememberSaveable { mutableStateOf<String?>(null) }
-    val currentOnFaces by rememberUpdatedState(onFaces)
-    val host = rememberHost(remember { { if (it.key == FACE) currentOnFaces() else picking = it.key } })
+    val host = rememberHost(remember { { picking = it.key } })
     // Without a description for a moment, what there was stays
     val known = rememberLast(schema)
     val page = known?.pages?.find { it.id == pageId }
-    val field = picking?.let { known?.field(it) }
+    // Nothing else is on these pages
+    val only = page?.fields?.singleOrNull()?.takeIf { it.key in pictures && it.type is Schema.FieldType.Item }
+    val field = only ?: picking?.let { known?.field(it) }
     val holder = rememberSaveableStateHolder()
     val back = {
         val left = if (field != null) "pictures" else "page"
-        if (field != null) picking = null else pageId = null
+        if (field != null && only == null) picking = null else pageId = null
         // The next one begins at its beginning
         holder.removeState(left)
     }
@@ -210,7 +212,7 @@ fun SettingsPages(
         else -> holder.SaveableStateProvider("pictures") {
             val items by host.collect(type.list)
             PicturesScreen(
-                field.title, type.list, items, field.value as? String, host, bottomSpace, back,
+                if (only == null) field.title else page.title, type.list, items, field.value as? String, host, bottomSpace, back,
                 known.canSet(field), rememberPick(field, host), send.takeIf { field.key == Wallpapers.KEY && known.canSet(field) },
             )
         }
