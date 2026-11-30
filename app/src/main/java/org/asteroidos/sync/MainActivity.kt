@@ -53,6 +53,12 @@ import org.asteroidos.sync.ui.SyncTheme
 import org.asteroidos.sync.ui.TabbedPage
 import org.asteroidos.sync.ui.WatchTab
 import org.asteroidos.sync.ui.WeatherScreen
+import org.asteroidos.sync.watchmanager.ui.AppsTab
+import org.asteroidos.sync.watchmanager.ui.FacesTab
+import org.asteroidos.sync.watchmanager.ui.Pickers
+import org.asteroidos.sync.watchmanager.ui.SettingsTab
+import org.asteroidos.sync.watchmanager.ui.WithCrop
+import org.asteroidos.sync.watchmanager.ui.rememberPickers
 
 class MainActivity : ComponentActivity() {
     private enum class Screen { MAIN, NOTIFICATIONS, WEATHER }
@@ -98,7 +104,10 @@ class MainActivity : ComponentActivity() {
         when {
             screen == Screen.NOTIFICATIONS -> NotificationsScreen { screen = Screen.MAIN }
             screen == Screen.WEATHER -> WeatherScreen { screen = Screen.MAIN }
-            model.hasDevice -> Watch { screen = it }
+            model.hasDevice -> {
+                val pickers = rememberPickers()
+                WithCrop { Watch(pickers) { screen = it } }
+            }
             else -> ScanScreen(
                 model.found.map { it.name }, model.scanning, ::scan, model::stopScan
             ) { model.select(model.found[it]) }
@@ -107,7 +116,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun Watch(onScreen: (Screen) -> Unit) {
+    private fun Watch(pickers: Pickers, onScreen: (Screen) -> Unit) {
         var chosen by rememberSaveable { mutableStateOf(WatchTab.WATCH) }
         val tabs = if (model.status == ConnectionState.STATUS_CONNECTED) model.tabs else setOf(WatchTab.WATCH)
         val tab = if (chosen in tabs) chosen else WatchTab.WATCH
@@ -130,8 +139,9 @@ class MainActivity : ComponentActivity() {
                     ),
                     bottomSpace
                 )
-                // not shown yet
-                WatchTab.FACES, WatchTab.APPS, WatchTab.SETTINGS -> {}
+                WatchTab.FACES -> FacesTab(bottomSpace)
+                WatchTab.APPS -> AppsTab(bottomSpace, pickers.choosePackage)
+                WatchTab.SETTINGS -> SettingsTab(bottomSpace, pickers.choosePicture) { if (WatchTab.FACES in tabs) chosen = WatchTab.FACES }
             }
         }
     }

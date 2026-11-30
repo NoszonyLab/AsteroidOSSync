@@ -38,6 +38,9 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
 import no.nordicsemi.android.support.v18.scanner.BluetoothLeScannerCompat
 import no.nordicsemi.android.support.v18.scanner.ScanCallback
 import no.nordicsemi.android.support.v18.scanner.ScanFilter
@@ -47,6 +50,7 @@ import org.asteroidos.sync.asteroid.IAsteroidDevice.ConnectionState
 import org.asteroidos.sync.services.SynchronizationService
 import org.asteroidos.sync.ui.WatchTab
 import org.asteroidos.sync.utils.AsteroidUUIDS
+import org.asteroidos.sync.watchmanager.android.WatchManager
 
 /** What the screens show of the watch, and the way to the SynchronizationService */
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -76,6 +80,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun show(tab: WatchTab, available: Boolean) {
         tabs = if (available) tabs + tab else tabs - tab + WatchTab.WATCH
+    }
+
+    init {
+        val manager = WatchManager.of(app)
+        viewModelScope.launch {
+            manager.hasSettings.combine(manager.settings.schema) { has, schema -> has to (schema?.field("face.current") != null) }
+                .collect { (settings, faces) ->
+                    show(WatchTab.SETTINGS, settings)
+                    show(WatchTab.FACES, settings && faces)
+                }
+        }
+        viewModelScope.launch { manager.hasFiles.collect { show(WatchTab.APPS, it) } }
     }
 
     val found = mutableStateListOf<FoundWatch>()
