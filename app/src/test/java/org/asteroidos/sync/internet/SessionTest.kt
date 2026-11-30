@@ -143,6 +143,28 @@ class SessionTest {
         fail()
     }
 
+    /** Out of order around the 2^31st record */
+    @Test
+    fun manyRecords() {
+        val s = session(0)
+        val watch = Watch()
+        s.setDelivered(Int.MAX_VALUE - 2)
+        s.attempt = 1
+        s.fastUp()
+        watch.hello(65536, 32)
+        val records = List(8) {
+            if (it > 0) watch.frame(PONG, 0, 0, 0, 0, 0, 0, 0, 0, (it - 1).toByte())
+            watch.record()
+        }
+        for (i in listOf(0, 2, 3, 4, 5, 6, 7, 1)) s.input(PATH_FAST, records[i], records[i].size)
+        assertEquals(7, expect[0])
+    }
+
+    private fun Session.setDelivered(n: Int) = Session::class.java.getDeclaredField("delivered").run {
+        isAccessible = true
+        setInt(this@setDelivered, n)
+    }
+
     /** Anything on both paths ends in an exception or not at all */
     @Test
     fun fuzz() = repeat(100000) {

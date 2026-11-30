@@ -58,9 +58,9 @@ internal class Session(mtu: Int, features: Int, events: Mux.Events, private val 
     private var rxUnacked = 0
 
     /** Came on the fast path ahead of what is still on its way on the other one; by distance, see [record] */
-    private val stash = TreeMap<Int, ByteArray>()
+    private val stash = TreeMap<Long, ByteArray>()
     private var stashBytes = 0
-    private var delivered = 0
+    private var delivered = 0L
 
     var resent = 0
 
