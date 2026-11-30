@@ -466,6 +466,15 @@ class InternetProxyTest {
         assertNull(result.poll())
     }
 
+    /** Less than nothing: refused before anything is sent */
+    @Test
+    fun speedOfNothing() {
+        val result = LinkedBlockingQueue<Long>()
+        for (toWatch in listOf(true, false)) proxy.speed(toWatch, -5) { bytes, _ -> result.add(bytes) }
+        assertEquals(listOf(-1L, -1L), List(2) { result.poll(5, TimeUnit.SECONDS) })
+        assertNull(next(OPEN, 1))
+    }
+
     /** The other end of a fast path */
     private inner class Classic : Transport {
         private val input = PipedInputStream(1 shl 16)

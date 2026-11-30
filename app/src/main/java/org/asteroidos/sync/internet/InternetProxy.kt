@@ -651,6 +651,10 @@ internal class InternetProxy(
     }
 
     fun speed(toWatch: Boolean, bytes: Int, result: SpeedResult) = post {
+        if (bytes < 0) {
+            result.onSpeed(-1, 0)
+            return@post
+        }
         traffic()
         val end = SpeedEnd(if (toWatch) bytes else 0, result)
         val stream = mux.openTest(if (toWatch) KIND_SINK else KIND_SOURCE, bytes, end)
