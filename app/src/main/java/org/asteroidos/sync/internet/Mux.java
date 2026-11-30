@@ -28,8 +28,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 
 /**
- * Streams, datagrams and DNS queries in numbered records. The phone's side of
- * the protocol, without any input or output of its own. Not thread-safe.
+ * Streams, datagrams and DNS queries in frames. The phone's side of the
+ * protocol, without any input or output of its own. Not thread-safe.
  */
 final class Mux {
     interface Events {
@@ -60,22 +60,29 @@ final class Mux {
     private int mTurn;
     private boolean mOnline;
 
-    private final byte[] mIn = new byte[RECORD_HEADER + RECORD_MAX];
-    private int mInLen;
-    private int mRxSeq;
-    private int mTxSeq;
-    private final byte[] mOut = new byte[RECORD_HEADER + RECORD_SEND];
+    private int mWindow = WINDOW_SIZE;
+    private int mPeerFeatures;
     private final int mMax;
 
-    /** mtu: of the packets that {@link #output} may fill */
-    Mux(int mtu, Events events) {
+    /** max: what {@link #fill} is given room for */
+    Mux(int max, int features, Events events) {
         mEvents = events;
-        mMax = Math.min(mtu, mOut.length);
-        byte[] hello = new byte[7];
+        mMax = max;
+        byte[] hello = new byte[8];
         hello[0] = VERSION;
         put32(hello, 1, WINDOW_SIZE);
         put16(hello, 5, STREAMS);
+        hello[7] = (byte) features;
         queue(HELLO, 0, hello, hello.length, false);
+    }
+
+    int peerFeatures() {
+        return mPeerFeatures;
+    }
+
+    /** What a stream may have under way to the phone */
+    void setWindow(int window) {
+        mWindow = window;
     }
 
     boolean isOnline() {
@@ -90,7 +97,7 @@ final class Mux {
 
     private boolean queue(int type, int id, byte[] data, int len, boolean bulk) {
         int size = FRAME_HEADER + len;
-        if (RECORD_HEADER + size > mMax || mQueued + size > (bulk ? QUEUE * 3 / 4 : QUEUE)) {
+        if (size > mMax || mQueued + size > (bulk ? QUEUE * 3 / 4 : QUEUE)) {
             if (!bulk) mOverflow = true;
             return false;
         }
@@ -154,6 +161,7 @@ final class Mux {
     void drop(MuxStream s) {
         s.live = false;
         s.waiting.clear();
+        s.waitingBytes = 0;
         mStreams.remove(s.id);
     }
 
@@ -190,7 +198,7 @@ final class Mux {
                 return;
             }
             if (n == 0) return;
-            s.consumed += n;
+            s.waitingBytes -= n;
             s.waitingOff += n;
             if (s.waitingOff == first.length) {
                 s.waiting.removeFirst();
@@ -214,9 +222,11 @@ final class Mux {
                 abort(s);
                 return;
             }
-            s.consumed += done;
         }
-        if (done < len) s.waiting.add(Arrays.copyOfRange(p, off + done, off + len));
+        if (done < len) {
+            s.waiting.add(Arrays.copyOfRange(p, off + done, off + len));
+            s.waitingBytes += len - done;
+        }
     }
 
     private void open(int id, byte[] p, int off, int len) throws ProtocolException {
@@ -254,6 +264,7 @@ final class Mux {
             if (p[off] != VERSION) throw new ProtocolException("other version");
             mPeerWindow = get32(p, off + 1);
             mPeerStreams = get16(p, off + 5);
+            mPeerFeatures = len > 7 ? p[off + 7] : 0;
             if (mPeerWindow < 1 || mPeerWindow > MAX_WINDOW || mPeerStreams == 0)
                 throw new ProtocolException("bad hello");
             mOnline = true;
@@ -342,7 +353,8 @@ final class Mux {
         }
     }
 
-    private void record(byte[] p, int off, int len) throws ProtocolException {
+    /** The frames of one record */
+    void input(byte[] p, int off, int len) throws ProtocolException {
         while (len > 0) {
             int n = len < FRAME_HEADER ? -1 : get16(p, off + 3);
             if (n < 0 || n > len - FRAME_HEADER) throw new ProtocolException("truncated frame");
@@ -353,32 +365,12 @@ final class Mux {
         }
     }
 
-    void input(byte[] data, int len) throws ProtocolException {
-        int at = 0;
-        while (at < len) {
-            int want = RECORD_HEADER;
-            if (mInLen >= RECORD_HEADER) {
-                int n = get16(mIn, 0);
-                if (n == 0 || n > RECORD_MAX) throw new ProtocolException("bad record length");
-                if (get16(mIn, 2) != mRxSeq) throw new ProtocolException("record lost");
-                want += n;
-            }
-            int n = Math.min(want - mInLen, len - at);
-            System.arraycopy(data, at, mIn, mInLen, n);
-            mInLen += n;
-            at += n;
-            if (want > RECORD_HEADER && mInLen == want) {
-                mInLen = 0;
-                mRxSeq = (mRxSeq + 1) & 0xffff;
-                record(mIn, RECORD_HEADER, want - RECORD_HEADER);
-            }
-        }
-    }
-
     // What to send
 
-    private static boolean windowDue(MuxStream s) {
-        return !s.rxFin && s.consumed >= WINDOW_SIZE / 2;
+    /** What can be granted: the window without what is under way or waits here */
+    private int windowDue(MuxStream s) {
+        int n = mWindow - s.rxWindow - s.waitingBytes;
+        return !s.open || s.rxFin || s.kind == KIND_UDP || n < mWindow / 2 ? 0 : n;
     }
 
     private static boolean dataDue(MuxStream s) {
@@ -388,7 +380,7 @@ final class Mux {
     boolean isPending() {
         if (!mQueue.isEmpty()) return true;
         for (MuxStream s : mStreams.values())
-            if (windowDue(s) || dataDue(s)) return true;
+            if (windowDue(s) > 0 || dataDue(s)) return true;
         return false;
     }
 
@@ -399,49 +391,51 @@ final class Mux {
     }
 
     /** One frame of a stream; 0 when there was nothing to send after all */
-    private int fillStream(MuxStream s, int at) {
-        int room = Math.min(Math.min(mMax - at - FRAME_HEADER, MAX_DATA), s.txWindow);
-        int n = s.end.read(mOut, at + FRAME_HEADER, room);
+    private int fillStream(MuxStream s, byte[] out, int at, int end) {
+        int room = Math.min(Math.min(end - at - FRAME_HEADER, MAX_DATA), s.txWindow);
+        int n = s.end.read(out, at + FRAME_HEADER, room);
         if (n == 0) {
             s.ready = false;
             return 0;
         }
         if (n > 0) {
             s.txWindow -= n;
-            head(mOut, at, DATA, s.id, n);
+            head(out, at, DATA, s.id, n);
             return FRAME_HEADER + n;
         }
         if (n == -1) {
             s.txFin = true;
-            head(mOut, at, FIN, s.id, 0);
+            head(out, at, FIN, s.id, 0);
             finished(s);
             return FRAME_HEADER;
         }
-        head(mOut, at, RESET, s.id, 1);
-        mOut[at + FRAME_HEADER] = ABORT;
+        head(out, at, RESET, s.id, 1);
+        out[at + FRAME_HEADER] = ABORT;
         close(s, ABORT);
         return FRAME_HEADER + 1;
     }
 
-    private int fill() {
-        int at = RECORD_HEADER;
+    /** Frames to send now, from at on; returns where they end */
+    int fill(byte[] out, int at) throws ProtocolException {
+        if (mOverflow) throw new ProtocolException("control queue full");
+        int end = at + mMax;
         while (!mQueue.isEmpty()) {
             byte[] f = mQueue.getFirst();
-            if (at + f.length > mMax) return at;
-            System.arraycopy(f, 0, mOut, at, f.length);
+            if (at + f.length > end) return at;
+            System.arraycopy(f, 0, out, at, f.length);
             at += f.length;
             mQueued -= f.length;
             mQueue.removeFirst();
         }
         List<MuxStream> due = null;
         for (MuxStream s : mStreams.values()) {
-            if (windowDue(s)) {
-                if (at + FRAME_HEADER + 4 > mMax) return at;
-                head(mOut, at, WINDOW, s.id, 4);
-                put32(mOut, at + FRAME_HEADER, s.consumed);
+            int n = windowDue(s);
+            if (n > 0) {
+                if (at + FRAME_HEADER + 4 > end) return at;
+                head(out, at, WINDOW, s.id, 4);
+                put32(out, at + FRAME_HEADER, n);
                 at += FRAME_HEADER + 4;
-                s.rxWindow += s.consumed;
-                s.consumed = 0;
+                s.rxWindow += n;
             }
             if (dataDue(s)) {
                 if (due == null) due = new ArrayList<>();
@@ -452,23 +446,12 @@ final class Mux {
         int idle = 0;
         while (idle < due.size()) {
             // not worth a frame of a few bytes
-            if (mMax - at < FRAME_HEADER + 256) return at;
+            if (end - at < FRAME_HEADER + 256) return at;
             MuxStream s = due.get((mTurn++ & Integer.MAX_VALUE) % due.size());
-            int n = dataDue(s) ? fillStream(s, at) : 0;
+            int n = dataDue(s) ? fillStream(s, out, at, end) : 0;
             at += n;
             idle = n > 0 ? 0 : idle + 1;
         }
         return at;
-    }
-
-    /** The next record, or null */
-    byte[] output() throws ProtocolException {
-        if (mOverflow) throw new ProtocolException("control queue full");
-        int n = fill();
-        if (n == RECORD_HEADER) return null;
-        put16(mOut, 0, n - RECORD_HEADER);
-        put16(mOut, 2, mTxSeq);
-        mTxSeq = (mTxSeq + 1) & 0xffff;
-        return Arrays.copyOf(mOut, n);
     }
 }

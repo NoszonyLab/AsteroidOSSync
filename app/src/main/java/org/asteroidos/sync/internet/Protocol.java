@@ -41,6 +41,9 @@ final class Protocol {
     static final int VERSION = 1;
     static final int STREAMS = 32;
     static final int WINDOW_SIZE = 16384;
+    /** While the fast path is in use */
+    static final int WINDOW_FAST = 65536;
+    static final int FEATURE_FAST = 1;
     static final int MAX_DATA = 1024;
     static final int MAX_DGRAM = 1472;
     static final int FRAME_HEADER = 5;
@@ -48,6 +51,20 @@ final class Protocol {
     static final int RECORD_HEADER = 4;
     static final int RECORD_MAX = 2044;
     static final int RECORD_SEND = FRAME_HEADER + MAX_DGRAM;
+
+    /** Set in the length: a record without a number, for the session itself */
+    static final int RECORD_CONTROL = 0x8000;
+    static final int CONTROL_ACK = 1;
+    static final int CONTROL_REQUEST = 2;
+    static final int CONTROL_OFFER = 3;
+    static final int CONTROL_REFUSE = 4;
+    static final int CONTROL_HELLO = 5;
+    static final int CONTROL_READY = 6;
+    static final int CONTROL_CANCEL = 7;
+    static final int CONTROL_RESUME = 8;
+    static final int TOKEN = 16;
+    static final int REFUSE_OFF = 1;
+    static final int REFUSE_POWER_SAVING = 2;
 
     static final int KIND_TCP = 1;
     static final int KIND_UDP = 2;

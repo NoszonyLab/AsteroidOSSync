@@ -37,10 +37,10 @@ final class MuxStream {
     boolean finTold;
     int txWindow;
     int rxWindow = Protocol.WINDOW_SIZE;
-    int consumed;
     /** What the far end has not taken yet; never more than a window */
     final ArrayDeque<byte[]> waiting = new ArrayDeque<>();
     int waitingOff;
+    int waitingBytes;
 
     MuxStream(Mux mux, int id, int kind, int txWindow) {
         mMux = mux;

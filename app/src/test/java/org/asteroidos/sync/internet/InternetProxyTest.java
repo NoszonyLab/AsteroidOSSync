@@ -56,6 +56,30 @@ public class InternetProxyTest {
     private volatile long mRemaining = 1 << 20;
     private volatile byte[] mAnswer;
     private volatile Throwable mCause;
+    private volatile boolean mFastAllowed = true, mSaving;
+    private volatile FastPath.Listener mFastListener;
+    private final FastPath mFastPath = new FastPath() {
+        @Override
+        public boolean isAllowed() {
+            return mFastAllowed;
+        }
+
+        @Override
+        public boolean isPowerSaving() {
+            return mSaving;
+        }
+
+        @Override
+        public boolean open(Listener listener) {
+            mFastListener = listener;
+            return true;
+        }
+
+        @Override
+        public void close() {
+            mFastListener = null;
+        }
+    };
 
     @Before
     public void start() throws Exception {
@@ -112,7 +136,7 @@ public class InternetProxyTest {
             public boolean isAllowed(InetAddress a) {
                 return mAllowed;
             }
-        }, new InternetProxy.Listener() {
+        }, mFastPath, new InternetProxy.Listener() {
             @Override
             public void onOnline() {
             }
@@ -355,5 +379,213 @@ public class InternetProxyTest {
         send();
         assertNotNull(result.poll(5, TimeUnit.SECONDS));
         assertNull(result.poll());
+    }
+
+    /** The other end of a fast path */
+    private final class Classic implements Transport {
+        private final PipedInputStream mIn = new PipedInputStream(1 << 16);
+        private final PipedOutputStream mOut = new PipedOutputStream(mIn);
+        final LinkedBlockingQueue<byte[]> out = new LinkedBlockingQueue<>();
+        volatile boolean closed;
+
+        Classic() throws IOException {
+        }
+
+        void send(byte[] record) throws IOException {
+            mOut.write(record);
+            mOut.flush();
+        }
+
+        Watch.Frame next(int type) throws Exception {
+            long end = System.nanoTime() + 3_000_000_000L;
+            while (true) {
+                byte[] r = out.poll(Math.max(1, end - System.nanoTime()), TimeUnit.NANOSECONDS);
+                if (r == null) return null;
+                for (Watch.Frame f : mWatch.read(r, r.length)) {
+                    if (f.type == type) return f;
+                    mFrames.add(f);
+                }
+            }
+        }
+
+        @Override
+        public int read(byte[] buf) throws IOException {
+            return mIn.read(buf);
+        }
+
+        @Override
+        public void write(byte[] data) throws IOException {
+            if (closed) throw new IOException("closed");
+            out.add(data);
+        }
+
+        @Override
+        public int mtu() {
+            return 1000;
+        }
+
+        @Override
+        public void close() throws IOException {
+            closed = true;
+            mOut.close();
+        }
+    }
+
+    private byte[] ask(int attempt) throws Exception {
+        mPipe.write(mWatch.control(CONTROL_REQUEST, (byte) attempt));
+        mPipe.flush();
+        Watch.Frame f = next(-CONTROL_OFFER);
+        assertNotNull(f);
+        assertEquals(attempt, f.data[0]);
+        assertEquals(1 + TOKEN, f.data.length);
+        return f.data;
+    }
+
+    private Classic fast(int attempt) throws Exception {
+        byte[] offer = ask(attempt);
+        Classic c = new Classic();
+        mFastListener.onAccepted(c);
+        c.send(mWatch.control(CONTROL_HELLO, offer));
+        assertNotNull(c.next(-CONTROL_READY));
+        return c;
+    }
+
+    private void waitClosed(Classic c) throws Exception {
+        for (int i = 0; i < 50 && !c.closed; i++) Thread.sleep(50);
+        assertTrue(c.closed);
+    }
+
+    /** A transfer goes on over the fast path, and after it has broken over the old one, with every byte once */
+    @Test
+    public void fastAndBack() throws Exception {
+        Socket s = connect(1);
+        byte[] big = new byte[600000];
+        new java.util.Random(2).nextBytes(big);
+        Thread t = new Thread(() -> {
+            try {
+                s.getOutputStream().write(big);
+                s.close();
+            } catch (IOException ignored) {
+            }
+        });
+        t.start();
+        drain(mFromPhone, 40000);
+        Classic c = fast(1);
+        Thread.sleep(300); // the last of the old path
+        drain(mFromPhone, 0);
+        mWatch.window(1, 250000);
+        c.send(mWatch.record());
+        long le = mWatch.data.size();
+        // no more than that is sent without a confirmation
+        drain(c.out, (int) le + 60000);
+        Thread.sleep(300);
+        drain(c.out, 0);
+        assertTrue("" + (mWatch.data.size() - le), mWatch.data.size() <= le + 65536 + RECORD_SEND);
+        while (mWatch.data.size() < 200000) {
+            c.send(mWatch.control(CONTROL_ACK));
+            drain(c.out, mWatch.data.size() + 1);
+        }
+        assertTrue(mFromPhone.isEmpty() && mWatch.data.size() > le + 100000);
+        // breaks; some of what was sent on it never arrives
+        mWatch.again = true;
+        c.close();
+        int lost = c.out.size();
+        c.out.clear();
+        mPipe.write(mWatch.control(CONTROL_RESUME, (byte) 1));
+        mWatch.window(1, 400000);
+        send();
+        drain(mFromPhone, big.length);
+        org.junit.Assert.assertArrayEquals(big, mWatch.data.toByteArray());
+        assertTrue("" + lost, lost >= 0);
+        t.join();
+    }
+
+    private void drain(LinkedBlockingQueue<byte[]> from, int until) throws Exception {
+        while (until == 0 ? !from.isEmpty() : mWatch.data.size() < until) {
+            byte[] r = from.poll(5, TimeUnit.SECONDS);
+            assertNotNull("" + mWatch.data.size(), r);
+            mWatch.read(r, r.length);
+        }
+    }
+
+    /** Others may connect, and say what they want */
+    @Test
+    public void fastStrangers() throws Exception {
+        byte[] offer = ask(1);
+        FastPath.Listener listener = mFastListener;
+        Classic silent = new Classic(), junk = new Classic(), guess = new Classic(), control = new Classic();
+        listener.onAccepted(silent);
+        listener.onAccepted(junk); // takes its place
+        waitClosed(silent);
+        junk.send("GET / HTTP/1.0\r\n\r\n".getBytes());
+        waitClosed(junk);
+        byte[] wrong = offer.clone();
+        wrong[5] ^= 1;
+        listener.onAccepted(guess);
+        guess.send(mWatch.control(CONTROL_HELLO, wrong));
+        waitClosed(guess);
+        assertTrue(guess.out.isEmpty());
+        listener.onAccepted(control);
+        control.send(mWatch.control(CONTROL_REQUEST, (byte) 7));
+        waitClosed(control);
+        // the session has not suffered and the watch still gets through
+        Classic c = new Classic();
+        listener.onAccepted(c);
+        c.send(mWatch.control(CONTROL_HELLO, offer));
+        assertNotNull(c.next(-CONTROL_READY));
+        assertNull(mFastListener);
+        // the same token a second time is nothing
+        Classic again = new Classic();
+        listener.onAccepted(again);
+        waitClosed(again);
+        assertEquals(1, mEnded.getCount());
+    }
+
+    @Test
+    public void fastRefused() throws Exception {
+        mSaving = true;
+        mPipe.write(mWatch.control(CONTROL_REQUEST, (byte) 1));
+        mPipe.flush();
+        Watch.Frame f = next(-CONTROL_REFUSE);
+        assertEquals(REFUSE_POWER_SAVING, f.data[1]);
+        mSaving = false;
+        mFastAllowed = false;
+        mPipe.write(mWatch.control(CONTROL_REQUEST, (byte) 2));
+        mPipe.flush();
+        assertEquals(REFUSE_OFF, next(-CONTROL_REFUSE).data[1]);
+        assertNull(mFastListener);
+    }
+
+    /** Given up when the phone begins to save power */
+    @Test
+    public void fastSaving() throws Exception {
+        Classic c = fast(3);
+        mSaving = true;
+        Watch.Frame f = next(-CONTROL_RESUME);
+        assertEquals(3, f.data[0]);
+        waitClosed(c);
+        // nothing new is sent before the watch has confirmed
+        mWatch.frame(PING, 0, new byte[8]);
+        send();
+        Thread.sleep(300);
+        assertTrue(mFromPhone.isEmpty());
+        mPipe.write(mWatch.control(CONTROL_RESUME, (byte) 3));
+        mPipe.flush();
+        assertNotNull(next(PONG));
+    }
+
+    /** The watch gave up and wants to know that the phone knows */
+    @Test
+    public void fastCancelled() throws Exception {
+        ask(4);
+        mPipe.write(mWatch.control(CONTROL_CANCEL, (byte) 4));
+        mPipe.write(mWatch.control(CONTROL_RESUME, (byte) 4));
+        mPipe.write(mWatch.control(CONTROL_RESUME, (byte) 3)); // not of this attempt
+        mPipe.flush();
+        assertNotNull(next(-CONTROL_RESUME));
+        Thread.sleep(200);
+        assertNull(mFastListener);
+        assertTrue(mFromPhone.isEmpty() && mFrames.isEmpty());
+        fast(5);
     }
 }

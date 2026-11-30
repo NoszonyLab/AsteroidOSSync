@@ -204,7 +204,7 @@ public class InternetService implements IConnectivityService, SharedPreferences.
                 synchronized (this) {
                     if (mStopped) return;
                     mUplink.start();
-                    mProxy = new InternetProxy(new L2capTransport(socket), mUplink, new AddressPolicy(mUplink), this);
+                    mProxy = new InternetProxy(new L2capTransport(socket), mUplink, new AddressPolicy(mUplink), null, this);
                     mProxy.start();
                 }
             } catch (IOException | SecurityException | IllegalArgumentException e) {

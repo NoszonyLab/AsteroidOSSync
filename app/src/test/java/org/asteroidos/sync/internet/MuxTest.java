@@ -39,10 +39,11 @@ public class MuxTest {
     private final List<MuxStream> mIncoming = new ArrayList<>();
     private final List<String> mLog = new ArrayList<>();
     private Watch mWatch = new Watch();
-    private Mux mMux = mux(2048);
+    private Session mSession = session(2048);
+    private Mux mMux = mSession.mux;
 
-    private Mux mux(int mtu) {
-        return new Mux(mtu, new Mux.Events() {
+    private Session session(int mtu) {
+        return new Session(mtu, 0, new Mux.Events() {
             @Override
             public void online() {
                 mLog.add("online");
@@ -64,7 +65,12 @@ public class MuxTest {
             public void pong(long cookie) {
                 mLog.add("pong " + cookie);
             }
-        });
+        }, (path, type, data) -> mLog.add("control " + type));
+    }
+
+    private void reset(int mtu) {
+        mSession = session(mtu);
+        mMux = mSession.mux;
     }
 
     private class LogEnd implements StreamEnd {
@@ -101,18 +107,18 @@ public class MuxTest {
 
     private void input() throws ProtocolException {
         byte[] r = mWatch.record();
-        mMux.input(r, r.length);
+        mSession.input(Session.PATH_LE, r, r.length);
     }
 
     private List<Watch.Frame> output() throws ProtocolException {
         List<Watch.Frame> out = new ArrayList<>();
-        for (byte[] r; (r = mMux.output()) != null; ) out.addAll(mWatch.read(r, r.length));
+        for (byte[] r; (r = mSession.output(Session.PATH_LE)) != null; ) out.addAll(mWatch.read(r, r.length));
         return out;
     }
 
     private void fresh() throws ProtocolException {
         mWatch = new Watch();
-        mMux = mux(2048);
+        reset(2048);
         mIncoming.clear();
         mWatch.hello(65536, 32);
         input();
@@ -187,7 +193,7 @@ public class MuxTest {
             int left = n, steps = 0;
             while (left > 0) {
                 assertTrue(++steps < 100000);
-                byte[] r = mMux.output();
+                byte[] r = mSession.output(Session.PATH_LE);
                 if (r != null)
                     for (Watch.Frame f : mWatch.read(r, r.length)) {
                         int k = f.id / 2;
@@ -243,11 +249,11 @@ public class MuxTest {
         mWatch.frame(PING, 0, new byte[8]);
         dies("no hello");
         mWatch = new Watch();
-        mMux = mux(2048);
+        reset(2048);
         mWatch.frame(HELLO, 0, (byte) 2, (byte) 0, (byte) 1, (byte) 0, (byte) 0, (byte) 0, (byte) 1);
         dies("other version");
         mWatch = new Watch();
-        mMux = mux(2048);
+        reset(2048);
         mWatch.hello(0, 1);
         dies("bad hello");
         fresh();
@@ -301,11 +307,40 @@ public class MuxTest {
         r[0] = 0;
         r[1] = 12;
         try {
-            mMux.input(r, 16);
+            mSession.input(Session.PATH_LE, r, 16);
             fail();
         } catch (ProtocolException e) {
             assertEquals("truncated frame", e.getMessage());
         }
+    }
+
+    /** A larger window is granted to streams that are open, and to no others */
+    @Test
+    public void windowGrows() throws Exception {
+        fresh();
+        mMux.setWindow(WINDOW_FAST);
+        mWatch.open(KIND_TCP, 1, 80, 1, 2, 3, 4).open(KIND_UDP, 3, 80, 1, 2, 3, 4);
+        input();
+        assertTrue(output().isEmpty());
+        mIncoming.get(0).accept();
+        mIncoming.get(1).accept();
+        List<Watch.Frame> f = output();
+        assertEquals(3, f.size());
+        assertEquals(WINDOW, f.get(2).type);
+        assertEquals(WINDOW_FAST - WINDOW_SIZE, get32(f.get(2).data, 0));
+        // and shrinks by not being granted again
+        mMux.setWindow(WINDOW_SIZE);
+        for (int i = 0; i < 50; i++) {
+            mWatch.frame(DATA, 1, new byte[1024]);
+            input();
+        }
+        assertTrue(output().isEmpty());
+        for (int i = 0; i < 6; i++) {
+            mWatch.frame(DATA, 1, new byte[1024]);
+            input();
+        }
+        f = output();
+        assertEquals(WINDOW_SIZE / 2, get32(f.get(0).data, 0));
     }
 
     @Test
@@ -381,15 +416,15 @@ public class MuxTest {
     @Test
     public void smallMtu() throws Exception {
         mWatch = new Watch();
-        mMux = mux(512);
+        reset(512);
         mWatch.hello(65536, 32);
         input();
         output();
         assertFalse(mMux.dnsReply(1, new byte[504]));
         assertTrue(mMux.dnsReply(2, new byte[503]));
-        byte[] r = mMux.output();
+        byte[] r = mSession.output(Session.PATH_LE);
         assertEquals(512, r.length);
-        assertNull(mMux.output());
+        assertNull(mSession.output(Session.PATH_LE));
     }
 
     /** What nobody reads must not grow without end */
@@ -436,12 +471,12 @@ public class MuxTest {
             try {
                 for (int at = 0, n; at < r.length; at += n) {
                     n = Math.min(1 + mRandom.nextInt(400), r.length - at);
-                    mMux.input(Arrays.copyOfRange(r, at, at + n), n);
+                    mSession.input(Session.PATH_LE, Arrays.copyOfRange(r, at, at + n), n);
                     for (MuxStream s : new ArrayList<>(mMux.streams())) {
                         if (mRandom.nextBoolean()) s.readable();
                         if (mRandom.nextBoolean()) s.writable();
                     }
-                    while (mMux.output() != null) ;
+                    while (mSession.output(Session.PATH_LE) != null) ;
                 }
             } catch (ProtocolException ignored) {
             }

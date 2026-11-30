@@ -28,6 +28,7 @@ import java.util.List;
 /** Records as the watch writes them, frames as it reads them */
 final class Watch {
     static final class Frame {
+        /** Negative for what is for the session */
         int type, id;
         byte[] data;
     }
@@ -35,6 +36,10 @@ final class Watch {
     private final ByteArrayOutputStream mFrames = new ByteArrayOutputStream();
     private final ByteArrayOutputStream mIn = new ByteArrayOutputStream();
     private int mSeq, mRxSeq;
+    /** All that has come, of all streams */
+    final ByteArrayOutputStream data = new ByteArrayOutputStream();
+    /** Records may come twice */
+    boolean again;
 
     Watch frame(int type, int id, byte... data) {
         mFrames.write(type);
@@ -76,6 +81,16 @@ final class Watch {
         return frame(OPEN, id, p);
     }
 
+    /** A record for the session itself; confirms everything so far */
+    byte[] control(int type, byte... data) {
+        byte[] r = new byte[5 + data.length];
+        put16(r, 0, RECORD_CONTROL | (1 + data.length));
+        put16(r, 2, mRxSeq);
+        r[4] = (byte) type;
+        System.arraycopy(data, 0, r, 5, data.length);
+        return r;
+    }
+
     /** One record with the frames so far */
     byte[] record() {
         byte[] f = mFrames.toByteArray();
@@ -101,8 +116,20 @@ final class Watch {
         mIn.write(data, 0, len);
         byte[] p = mIn.toByteArray();
         int at = 0;
-        while (p.length - at >= 4 && p.length - at >= 4 + get16(p, at)) {
-            int end = at + 4 + get16(p, at);
+        while (p.length - at >= 4 && p.length - at >= 4 + (get16(p, at) & ~RECORD_CONTROL)) {
+            int end = at + 4 + (get16(p, at) & ~RECORD_CONTROL);
+            if ((get16(p, at) & RECORD_CONTROL) != 0) {
+                Frame f = new Frame();
+                f.type = -p[at + 4];
+                f.data = java.util.Arrays.copyOfRange(p, at + 5, end);
+                out.add(f);
+                at = end;
+                continue;
+            }
+            if (get16(p, at + 2) != (mRxSeq & 0xffff) && again) {
+                at = end;
+                continue;
+            }
             assertEquals(mRxSeq++ & 0xffff, get16(p, at + 2));
             for (at += 4; at < end; ) {
                 Frame f = new Frame();
@@ -111,6 +138,7 @@ final class Watch {
                 f.data = java.util.Arrays.copyOfRange(p, at + 5, at + 5 + get16(p, at + 3));
                 at += 5 + f.data.length;
                 out.add(f);
+                if (f.type == DATA) this.data.write(f.data, 0, f.data.length);
             }
             assertEquals(end, at);
         }

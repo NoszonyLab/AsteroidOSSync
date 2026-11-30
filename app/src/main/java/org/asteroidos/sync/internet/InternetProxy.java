@@ -31,6 +31,8 @@ import java.nio.channels.DatagramChannel;
 import java.nio.channels.SelectionKey;
 import java.nio.channels.Selector;
 import java.nio.channels.SocketChannel;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -41,14 +43,18 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Opens connections for the watch. One thread owns the protocol and the
- * sockets, two more do the blocking reads and writes of the transport.
+ * sockets, two more for each transport do its blocking reads and writes.
  */
-public final class InternetProxy implements Mux.Events {
+public final class InternetProxy implements Mux.Events, Session.Control {
     public interface Listener {
         void onOnline();
 
         /** Traffic, or none for a while */
         void onActive(boolean active);
+
+        /** The fast path has come, or gone */
+        default void onFast(boolean fast) {
+        }
 
         /** Last call; null after stop() */
         void onEnded(Throwable cause);
@@ -65,6 +71,9 @@ public final class InternetProxy implements Mux.Events {
 
     private static final int HELLO_MS = 10000;
     private static final int QUIET_MS = 4000;
+    private static final int FAST_WAIT_MS = 20000;
+    private static final int FAST_CHECK_MS = 2000;
+    private static final int RESUME_MS = 10000;
     private static final int CONNECT_MS = 15000;
     private static final int TCP_IDLE_MS = 600000;
     private static final int UDP_IDLE_MS = 60000;
@@ -73,20 +82,25 @@ public final class InternetProxy implements Mux.Events {
     private static final int MAX_QUERIES = 32;
     private static final long TEST_MAX = 16 << 20;
 
-    private final Transport mTransport;
     private final Uplink mUplink;
     private final AddressPolicy mPolicy;
+    private final FastPath mFastPath;
     private final Listener mListener;
     private final Selector mSelector;
+    private final Session mSession;
     private final Mux mMux;
-    private final ArrayBlockingQueue<byte[]> mIncoming = new ArrayBlockingQueue<>(16);
-    private final ArrayBlockingQueue<byte[]> mOutgoing = new ArrayBlockingQueue<>(2);
+    private final Pipe mPipe;
+    /** A second connection: first a candidate, then the fast path */
+    private Pipe mFast;
+    private boolean mFastListening;
+    private long mFastUntil;
+    private long mFastCheck;
+    private byte[] mToken;
+    private boolean mToldFast;
     private final ConcurrentLinkedQueue<Runnable> mTasks = new ConcurrentLinkedQueue<>();
     private final AtomicBoolean mStopping = new AtomicBoolean();
     private volatile Throwable mCause;
     private final Thread mLoop = new Thread(this::run, "internet");
-    private final Thread mReader = new Thread(this::readLoop, "internet-rx");
-    private final Thread mWriter = new Thread(this::writeLoop, "internet-tx");
 
     private final long mStarted = now();
     private long mLastTraffic;
@@ -105,21 +119,88 @@ public final class InternetProxy implements Mux.Events {
         }
     }
 
-    public InternetProxy(Transport transport, Uplink uplink, AddressPolicy policy, Listener listener) throws IOException {
-        mTransport = transport;
+    /** A transport with its threads */
+    private final class Pipe {
+        final Transport transport;
+        final int path;
+        final ArrayBlockingQueue<byte[]> incoming = new ArrayBlockingQueue<>(16);
+        final ArrayBlockingQueue<byte[]> outgoing = new ArrayBlockingQueue<>(2);
+        volatile Throwable broken;
+        private volatile boolean mClosed;
+        private final Thread mReader = new Thread(this::readLoop, "internet-rx");
+        private final Thread mWriter = new Thread(this::writeLoop, "internet-tx");
+
+        Pipe(Transport transport, int path) {
+            this.transport = transport;
+            this.path = path;
+            mReader.setDaemon(true);
+            mWriter.setDaemon(true);
+        }
+
+        void start() {
+            mReader.start();
+            mWriter.start();
+        }
+
+        private void broken(Throwable cause) {
+            if (broken == null) broken = cause;
+            mSelector.wakeup();
+        }
+
+        private void readLoop() {
+            byte[] buf = new byte[8192];
+            try {
+                while (!mClosed) {
+                    int n = transport.read(buf);
+                    if (n < 0) throw new IOException("disconnected");
+                    incoming.put(Arrays.copyOf(buf, n));
+                    mSelector.wakeup();
+                }
+            } catch (IOException e) {
+                broken(e);
+            } catch (InterruptedException ignored) {
+            }
+        }
+
+        private void writeLoop() {
+            try {
+                while (!mClosed) {
+                    transport.write(outgoing.take());
+                    mSelector.wakeup();
+                }
+            } catch (IOException e) {
+                broken(e);
+            } catch (InterruptedException ignored) {
+            }
+        }
+
+        void close() {
+            mClosed = true;
+            closeQuietly(transport);
+            mReader.interrupt();
+            mWriter.interrupt();
+        }
+
+        boolean isWorkPending() {
+            return !incoming.isEmpty() || (mSession.isPending(path) && outgoing.remainingCapacity() > 0);
+        }
+    }
+
+    public InternetProxy(Transport transport, Uplink uplink, AddressPolicy policy, FastPath fastPath, Listener listener)
+            throws IOException {
         mUplink = uplink;
         mPolicy = policy;
+        mFastPath = fastPath;
         mListener = listener;
         mSelector = Selector.open();
-        mMux = new Mux(transport.mtu(), this);
+        mSession = new Session(transport.mtu(), fastPath != null ? FEATURE_FAST : 0, this, this);
+        mMux = mSession.mux;
+        mPipe = new Pipe(transport, Session.PATH_LE);
     }
 
     public void start() {
-        mReader.setDaemon(true);
-        mWriter.setDaemon(true);
         mLoop.start();
-        mReader.start();
-        mWriter.start();
+        mPipe.start();
     }
 
     /** From any thread; returns at once */
@@ -149,33 +230,6 @@ public final class InternetProxy implements Mux.Events {
         }
     }
 
-    private void readLoop() {
-        byte[] buf = new byte[8192];
-        try {
-            while (!mStopping.get()) {
-                int n = mTransport.read(buf);
-                if (n < 0) throw new IOException("disconnected");
-                mIncoming.put(Arrays.copyOf(buf, n));
-                mSelector.wakeup();
-            }
-        } catch (IOException e) {
-            stop(e);
-        } catch (InterruptedException ignored) {
-        }
-    }
-
-    private void writeLoop() {
-        try {
-            while (!mStopping.get()) {
-                mTransport.write(mOutgoing.take());
-                mSelector.wakeup();
-            }
-        } catch (IOException e) {
-            stop(e);
-        } catch (InterruptedException ignored) {
-        }
-    }
-
     private void run() {
         try {
             while (!mStopping.get()) step();
@@ -184,21 +238,20 @@ public final class InternetProxy implements Mux.Events {
         }
         mMux.shutdown(LINK);
         for (SelectionKey key : mSelector.keys()) closeQuietly(key.channel());
+        closeFast();
         closeQuietly(mSelector);
-        closeQuietly(mTransport);
-        mReader.interrupt();
-        mWriter.interrupt();
+        mPipe.close();
         if (mActive) mListener.onActive(false);
         mListener.onEnded(mCause);
     }
 
     private void step() throws IOException {
         for (Runnable task; (task = mTasks.poll()) != null; ) task.run();
-        for (byte[] data; (data = mIncoming.poll()) != null; ) mMux.input(data, data.length);
-        while (mOutgoing.remainingCapacity() > 0) {
-            byte[] data = mMux.output();
-            if (data == null) break;
-            mOutgoing.add(data);
+        stepFast();
+        stepPipe(mPipe);
+        if (mPipe.broken != null && mPipe.incoming.isEmpty()) {
+            stop(mPipe.broken);
+            return;
         }
         long now = now();
         if (!mMux.isOnline() && now - mStarted > HELLO_MS) throw new IOException("no hello");
@@ -210,9 +263,9 @@ public final class InternetProxy implements Mux.Events {
         for (MuxStream s : mMux.streams())
             if (s.end instanceof SocketEnd) ((SocketEnd) s.end).arm();
 
-        if (!mTasks.isEmpty() || !mIncoming.isEmpty() || (mMux.isPending() && mOutgoing.remainingCapacity() > 0))
+        if (!mTasks.isEmpty() || mPipe.isWorkPending() || (mFast != null && mFast.isWorkPending()))
             mSelector.selectNow();
-        else if (!mMux.isOnline() || mActive)
+        else if (!mMux.isOnline() || mActive || mFast != null || mFastListening || mSession.isResuming())
             mSelector.select(500);
         else if (!mMux.streams().isEmpty())
             mSelector.select(30000);
@@ -223,6 +276,133 @@ public final class InternetProxy implements Mux.Events {
             SelectionKey key = it.next();
             it.remove();
             if (key.isValid()) ((SocketEnd) key.attachment()).ready(key);
+        }
+    }
+
+    private void stepPipe(Pipe pipe) throws IOException {
+        for (byte[] data; (data = pipe.incoming.poll()) != null; ) mSession.input(pipe.path, data, data.length);
+        while (pipe.outgoing.remainingCapacity() > 0) {
+            byte[] data = mSession.output(pipe.path);
+            if (data == null) break;
+            pipe.outgoing.add(data);
+        }
+    }
+
+    // The fast path
+
+    private void stepFast() throws IOException {
+        long now = now();
+        Pipe pipe = mFast;
+        if (pipe != null) {
+            boolean known = mSession.isFast();
+            try {
+                // what it has brought before it broke counts
+                for (byte[] data; pipe == mFast && (data = pipe.incoming.poll()) != null; )
+                    mSession.input(pipe.path, data, data.length);
+                if (pipe == mFast) {
+                    stepPipe(pipe);
+                    if (pipe.broken != null || (mSession.isFast() && isFastUnwanted(now))) dropFast();
+                }
+            } catch (ProtocolException e) {
+                if (known) throw e;
+                // it was not the watch
+                dropFast();
+            }
+        }
+        if (mSession.isFast() != mToldFast) {
+            mToldFast = mSession.isFast();
+            mListener.onFast(mToldFast);
+        }
+        if (mFastUntil != 0 && now >= mFastUntil) {
+            if (mSession.isResuming()) throw new IOException("the watch does not take over from the fast path");
+            closeFast();
+        }
+    }
+
+    private boolean isFastUnwanted(long now) {
+        if (now < mFastCheck) return false;
+        mFastCheck = now + FAST_CHECK_MS;
+        return mFastPath.isPowerSaving() || !mFastPath.isAllowed();
+    }
+
+    /** The connection, but not the wait for another one */
+    private void dropFast() {
+        if (mSession.isFast()) {
+            closeFast();
+        } else if (mFast != null) {
+            mFast.close();
+            mFast = null;
+        }
+    }
+
+    /** Whatever there is of one */
+    private void closeFast() {
+        mFastUntil = 0;
+        mToken = null;
+        if (mFastListening) {
+            mFastListening = false;
+            mFastPath.close();
+        }
+        if (mFast != null) {
+            mFast.close();
+            mFast = null;
+        }
+        if (mSession.isFast()) {
+            mSession.fastDown();
+            mFastUntil = now() + RESUME_MS;
+        }
+    }
+
+    private void accepted(Transport transport) {
+        if (!mFastListening) {
+            closeQuietly(transport);
+            return;
+        }
+        dropFast(); // somebody who only holds the line
+        mSession.fastOpen();
+        mFast = new Pipe(transport, Session.PATH_FAST);
+        mFast.start();
+    }
+
+    @Override
+    public void onControl(int path, int type, byte[] data) throws ProtocolException {
+        int attempt = data[0] & 255;
+        if (type == CONTROL_REQUEST && path == Session.PATH_LE) {
+            if (mSession.isFast() || mSession.isResuming()) return;
+            closeFast();
+            mSession.setAttempt(attempt);
+            int refusal = mFastPath == null || !mFastPath.isAllowed() ? REFUSE_OFF
+                    : mFastPath.isPowerSaving() ? REFUSE_POWER_SAVING : 0;
+            if (refusal == 0 && !mFastPath.open(t -> post(() -> accepted(t)))) refusal = REFUSE_OFF;
+            if (refusal != 0) {
+                mSession.control(Session.PATH_LE, CONTROL_REFUSE, (byte) attempt, (byte) refusal);
+                return;
+            }
+            traffic();
+            mFastListening = true;
+            mFastUntil = now() + FAST_WAIT_MS;
+            mToken = new byte[TOKEN];
+            new SecureRandom().nextBytes(mToken);
+            byte[] offer = new byte[1 + TOKEN];
+            offer[0] = (byte) attempt;
+            System.arraycopy(mToken, 0, offer, 1, TOKEN);
+            mSession.control(Session.PATH_LE, CONTROL_OFFER, offer);
+        } else if (type == CONTROL_HELLO && path == Session.PATH_FAST) {
+            // Who connects is the watch if it knows what went over the encrypted LE connection
+            byte[] token = data.length == 1 + TOKEN ? Arrays.copyOfRange(data, 1, data.length) : new byte[0];
+            boolean genuine = mToken != null && attempt == mSession.attempt() && MessageDigest.isEqual(token, mToken);
+            if (!genuine) throw new ProtocolException("wrong token");
+            mToken = null;
+            mFastListening = false;
+            mFastPath.close();
+            mFastUntil = 0;
+            mSession.control(Session.PATH_FAST, CONTROL_READY, (byte) attempt);
+            mSession.fastUp();
+        } else if (type == CONTROL_CANCEL && attempt == mSession.attempt() && !mSession.isFast()) {
+            closeFast();
+        } else if (type == CONTROL_RESUME) {
+            closeFast();
+            mFastUntil = 0;
         }
     }
 
