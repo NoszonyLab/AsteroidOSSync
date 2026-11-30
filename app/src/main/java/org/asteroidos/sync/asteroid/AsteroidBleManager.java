@@ -22,6 +22,7 @@ import android.bluetooth.BluetoothGatt;
 import android.bluetooth.BluetoothGattCharacteristic;
 import android.bluetooth.BluetoothGattService;
 import android.content.Context;
+import android.os.Build;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
@@ -40,6 +41,7 @@ import java.util.UUID;
 
 import no.nordicsemi.android.ble.BleManager;
 import no.nordicsemi.android.ble.ConnectionPriorityRequest;
+import no.nordicsemi.android.ble.PhyRequest;
 import no.nordicsemi.android.ble.data.Data;
 import no.nordicsemi.android.ble.data.DataSplitter;
 
@@ -81,6 +83,7 @@ public class AsteroidBleManager extends BleManager {
     public final HashMap<UUID, IServiceCallback> recvCallbacks;
     public HashMap<UUID, BluetoothGattCharacteristic> sendingCharacteristics;
     private final HashMap<UUID, BluetoothGattCharacteristic> mReceivingCharacteristics;
+    private boolean mIs2M;
 
     public AsteroidBleManager(@NonNull final Context context, SynchronizationService syncService) {
         super(context);
@@ -88,6 +91,9 @@ public class AsteroidBleManager extends BleManager {
         mGattServices = new ArrayList<>();
         recvCallbacks = new HashMap<>();
         mReceivingCharacteristics = new HashMap<>();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+            setConnectionParametersListener((device, interval, latency, timeout) -> Log.d(TAG,
+                    "connection interval " + interval * 1.25 + " ms, latency " + latency + ", timeout " + timeout * 10 + " ms"));
     }
 
     public final void send(UUID characteristic, byte[] data) {
@@ -107,9 +113,18 @@ public class AsteroidBleManager extends BleManager {
             readCharacteristic(c).with((device, data) -> callback.call(data.getValue())).enqueue();
     }
 
+    /** Also the 2M PHY, which the watch's controller may not have been asked for before */
     public final void requestHighPriority(boolean high) {
         requestConnectionPriority(high ? ConnectionPriorityRequest.CONNECTION_PRIORITY_HIGH
                 : ConnectionPriorityRequest.CONNECTION_PRIORITY_BALANCED).enqueue();
+        if (high && !mIs2M)
+            setPreferredPhy(PhyRequest.PHY_LE_2M_MASK, PhyRequest.PHY_LE_2M_MASK, PhyRequest.PHY_OPTION_NO_PREFERRED)
+                    .with((device, txPhy, rxPhy) -> {
+                        mIs2M = txPhy == PhyRequest.PHY_LE_2M_MASK && rxPhy == PhyRequest.PHY_LE_2M_MASK;
+                        Log.d(TAG, "PHY " + txPhy + "/" + rxPhy + " (1: 1M, 2: 2M)");
+                    })
+                    .fail((device, status) -> Log.d(TAG, "PHY not changed: " + status))
+                    .enqueue();
     }
 
     @NonNull
@@ -124,6 +139,7 @@ public class AsteroidBleManager extends BleManager {
                 mReceivingCharacteristics.clear();
                 if (sendingCharacteristics != null)
                     sendingCharacteristics.clear();
+                mIs2M = false;
             }
         };
     }
