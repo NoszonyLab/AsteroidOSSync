@@ -63,6 +63,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":shared"))
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.jar"))))
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
