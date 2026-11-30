@@ -33,6 +33,8 @@ import android.os.PowerManager;
 import android.util.Log;
 
 
+import androidx.core.content.ContextCompat;
+
 import org.asteroidos.sync.asteroid.IAsteroidDevice;
 import org.asteroidos.sync.internet.AddressPolicy;
 import org.asteroidos.sync.internet.InternetProxy;
@@ -102,7 +104,8 @@ public class InternetService implements IConnectivityService, SharedPreferences.
         if (!isEnabled() || mDevice.getBluetoothDevice() == null) return;
         if (mTestReceiver == null) {
             mTestReceiver = new TestReceiver();
-            mCtx.registerReceiver(mTestReceiver, new IntentFilter(TEST_INTENT), Manifest.permission.DUMP, mHandler);
+            ContextCompat.registerReceiver(mCtx, mTestReceiver, new IntentFilter(TEST_INTENT),
+                    Manifest.permission.DUMP, mHandler, ContextCompat.RECEIVER_EXPORTED);
         }
         mDevice.read(AsteroidUUIDS.INTERNET_PSM_CHAR, data -> mHandler.post(() -> setPsm(data)));
     }
