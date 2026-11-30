@@ -17,7 +17,6 @@
  */
 package org.asteroidos.sync.watchmanager.ui
 
-import android.text.format.Formatter
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -63,7 +62,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -75,6 +73,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.asteroidos.sync.shared.*
+import org.asteroidos.sync.ui.fileSize
 import org.asteroidos.sync.ui.hostTexts
 import org.asteroidos.sync.ui.BigButton
 import org.asteroidos.sync.ui.Fade
@@ -199,10 +198,7 @@ private fun PackageRow(modifier: Modifier, entry: WatchPackage, index: Int, coun
 }
 
 @Composable
-private fun size(bytes: Long): String = Formatter.formatShortFileSize(LocalContext.current, bytes)
-
-@Composable
-private fun about(entry: WatchPackage) = listOfNotNull(entry.version, if (entry.size > 0) size(entry.size) else null).joinToString(" · ")
+private fun about(entry: WatchPackage) = listOfNotNull(entry.version, if (entry.size > 0) fileSize(entry.size) else null).joinToString(" · ")
 
 @Composable
 private fun RemoveContent(entry: WatchPackage, onClose: () -> Unit, onRemove: () -> Unit) = SheetContent(
@@ -221,13 +217,13 @@ private fun StateContent(state: PackageState, actions: AppsActions) {
             val name = PackageName.of(state.file.name)
             SheetContent(
                 WatchIcons.Download, name.name,
-                listOfNotNull(name.version?.let { stringResource(Res.string.wm_version_of, it) }, size(state.file.size)).joinToString(" · "),
+                listOfNotNull(name.version?.let { stringResource(Res.string.wm_version_of, it) }, fileSize(state.file.size)).joinToString(" · "),
                 stringResource(Res.string.wm_install_explain),
             ) { TwoButtons(stringResource(Res.string.wm_install), actions.dismiss, actions.install) }
         }
         is PackageState.Sending -> SheetContent(
             WatchIcons.Download, PackageName.of(state.file.name).name,
-            stringResource(Res.string.wm_sending_of, size(state.sent), size(state.file.size)), stringResource(Res.string.wm_sending),
+            stringResource(Res.string.wm_sending_of, fileSize(state.sent), fileSize(state.file.size)), stringResource(Res.string.wm_sending),
         ) {
             Progress(state.sent.toFloat() / state.file.size)
             BigButton(actions.cancel, colors = ButtonDefaults.filledTonalButtonColors()) { Text(hostTexts.cancel) }

@@ -35,6 +35,13 @@ kotlin {
             api(libs.compose.material3)
             api(libs.compose.resources)
         }
+        androidMain.dependencies {
+            implementation(libs.androidx.activity.compose)
+            implementation(libs.androidx.lifecycle.runtime.compose)
+        }
+        jvmMain.dependencies {
+            implementation(libs.icu4j)
+        }
         commonTest.dependencies {
             implementation(libs.junit)
             implementation(libs.kotlinx.coroutines.test)

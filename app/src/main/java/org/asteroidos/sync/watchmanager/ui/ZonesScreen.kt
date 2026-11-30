@@ -18,7 +18,6 @@
 
 package org.asteroidos.sync.watchmanager.ui
 
-import android.text.format.DateFormat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -64,8 +63,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
@@ -80,9 +77,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
 import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
@@ -92,7 +86,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.asteroidos.sync.shared.*
+import org.asteroidos.sync.ui.WhileShown
+import org.asteroidos.sync.ui.currentLocale
 import org.asteroidos.sync.ui.hostTexts
+import org.asteroidos.sync.ui.rememberTimeFormat
 import org.asteroidos.sync.ui.BigButton
 import org.asteroidos.sync.ui.Fade
 import org.asteroidos.sync.ui.FittingText
@@ -113,13 +110,10 @@ private const val MINUTE_MS = 60_000L
 @Composable
 private fun rememberMinute(): Long {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    val owner = LocalLifecycleOwner.current
-    LaunchedEffect(owner) {
-        owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) {
-                now = System.currentTimeMillis()
-                delay(MINUTE_MS - now % MINUTE_MS)
-            }
+    WhileShown {
+        while (true) {
+            now = System.currentTimeMillis()
+            delay(MINUTE_MS - now % MINUTE_MS)
         }
     }
     return now
@@ -145,7 +139,7 @@ fun ZonesScreen(
     now: Long = rememberMinute(),
     phone: TimeZone = remember(now) { TimeZone.getDefault() },
 ) = Page {
-    val locale = LocalConfiguration.current.locales[0]
+    val locale = currentLocale()
     val zones by rememberZones(items, locale)
     var query by rememberSaveable { mutableStateOf("") }
     val place = rememberPlace(zones != null)
@@ -175,8 +169,7 @@ fun ZonesScreen(
         focus.clearFocus()
         if (id != selected) onPick(id)
     }
-    val context = LocalContext.current
-    val format = remember(context, locale, now) { DateFormat.getTimeFormat(context) }
+    val format = rememberTimeFormat(now)
     val time = { calendar: Calendar ->
         format.timeZone = calendar.timeZone
         format.format(calendar.time)

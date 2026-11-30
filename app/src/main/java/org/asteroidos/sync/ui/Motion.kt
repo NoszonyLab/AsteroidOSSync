@@ -18,7 +18,6 @@
 
 package org.asteroidos.sync.ui
 
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection
@@ -132,14 +131,14 @@ fun <S : Enum<S>> ScreenHost(
     val finger = remember { Specs(tween(easing = LinearEasing), tween(easing = LinearEasing), tween(easing = LinearEasing)) }
     val settle = remember(scheme) { scheme.defaultSpatialSpec<Float>() }
 
-    PredictiveBackHandler(back != null && parentActive) { events ->
+    BackGesture(back != null && parentActive) { events ->
         val from = currentTarget
         val to = currentBack
         val animated = (currentCoroutineContext()[MotionDurationScale]?.scaleFactor ?: 1f) > 0f
         // Decided once, so that nothing jumps to a finger that was not followed before
         var led: Boolean? = null
         try {
-            events.collect { event ->
+            events.collect { progress ->
                 if (!animated || to == null || currentTarget != from) return@collect
                 if (led == null) {
                     val coming = state.targetState == from && state.currentState != from
@@ -150,7 +149,7 @@ fun <S : Enum<S>> ScreenHost(
                         if (coming) state.snapTo(from)
                     }
                 }
-                if (led == true) state.seekTo(event.progress.coerceIn(0f, 1f), to)
+                if (led == true) state.seekTo(progress.coerceIn(0f, 1f), to)
             }
             // What the gesture was about can be gone
             if (currentTarget == from && currentActive) currentOnBack()

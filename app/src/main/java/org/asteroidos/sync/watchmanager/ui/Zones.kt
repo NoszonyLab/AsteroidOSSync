@@ -18,8 +18,6 @@
 
 package org.asteroidos.sync.watchmanager.ui
 
-import android.icu.text.TimeZoneNames
-import android.icu.util.TimeZone
 import org.jetbrains.compose.resources.StringResource
 import org.asteroidos.sync.shared.*
 import org.asteroidos.sync.ui.hostTexts
@@ -49,18 +47,18 @@ enum class ZoneRegion(val id: String, val title: StringResource) {
 
 /** A zone of the watch; [zone] is null when the phone does not know it, and then only its name is shown */
 class Zone private constructor(
-    val id: String, val city: String, val place: String, val region: ZoneRegion, private val zone: TimeZone?, private val alias: String
+    val id: String, val city: String, val place: String, val region: ZoneRegion, private val zone: ZoneData?, private val alias: String
 ) {
     private val words = folded("$city $alias $place $id")
 
     private fun called(city: String = this.city, place: String = this.place) = Zone(id, city, place, region, zone, alias)
 
     /** Minutes east of UTC at [now]; null when it is not known */
-    fun offset(now: Long): Int? = zone?.let { it.getOffset(now) / 60_000 }
+    fun offset(now: Long): Int? = zone?.let { it.offset(now) / 60_000 }
 
     /** A calendar that shows the time there */
     fun calendar(now: Long): Calendar? = zone?.let {
-        Calendar.getInstance(java.util.SimpleTimeZone(it.getOffset(now), id)).apply { timeInMillis = now }
+        Calendar.getInstance(java.util.SimpleTimeZone(it.offset(now), id)).apply { timeInMillis = now }
     }
 
     private fun has(word: String, region: String, now: Long): Boolean {
@@ -80,28 +78,28 @@ class Zone private constructor(
         private val GAP = Regex("(utc|gmt) +([+-])")
 
         /** The zone of one name, as it is called in [locale] */
-        fun of(id: String, label: String, locale: Locale): Zone = of(id, label, TimeZoneNames.getInstance(locale), locale)
+        fun of(id: String, label: String, locale: Locale): Zone = of(id, label, zoneNames(locale), locale)
 
-        private fun of(id: String, label: String, names: TimeZoneNames, locale: Locale): Zone {
+        private fun of(id: String, label: String, names: ZoneNames, locale: Locale): Zone {
             val region = ZoneRegion.entries.find { it != ZoneRegion.OTHER && id.startsWith(it.id + "/") } ?: ZoneRegion.OTHER
-            val zone = TimeZone.getTimeZone(id).takeIf { it.id != TimeZone.UNKNOWN_ZONE_ID }
+            val zone = zoneData(id)
             val raw = label.substringAfterLast('/').replace('_', ' ').ifEmpty { id }
-            val city = if (zone == null || region == ZoneRegion.OTHER) null else names.getExemplarLocationName(id)
+            val city = if (zone == null || region == ZoneRegion.OTHER) null else names.city(id)
             // Not every newer name has been translated
-            val alias = if (zone == null) null else names.getExemplarLocationName(canonical(id))
+            val alias = if (zone == null) null else names.city(canonical(id))
             return Zone(id, city ?: raw, country(id, zone, locale) ?: id.substringBeforeLast('/', "").replace('_', ' '), region, zone, alias.orEmpty())
         }
 
-        private fun country(id: String, zone: TimeZone?, locale: Locale): String? = try {
+        private fun country(id: String, zone: ZoneData?, locale: Locale): String? = try {
             // "001" is the world
-            if (zone == null) null else TimeZone.getRegion(id).takeIf { it.length == 2 }?.let { Locale.Builder().setRegion(it).build().getDisplayCountry(locale) }
+            if (zone == null) null else zoneRegion(id)?.takeIf { it.length == 2 }?.let { Locale.Builder().setRegion(it).build().getDisplayCountry(locale) }
         } catch (_: IllegalArgumentException) {
             null
         }
 
         /** In the order of the list. Of two that are called the same, each keeps its own name. */
         fun all(items: List<Item>, locale: Locale): List<Zone> {
-            val names = TimeZoneNames.getInstance(locale)
+            val names = zoneNames(locale)
             val zones = items.map { it.label to of(it.id, it.label, names, locale) }
             val cities = zones.groupingBy { (_, zone) -> zone.region to zone.city }.eachCount()
             val own = zones.map { (label, zone) ->
@@ -117,7 +115,7 @@ class Zone private constructor(
         /** Whether two names mean the same zone, as "Europe/Kyiv" and "Europe/Kiev" do */
         fun same(a: String?, b: String?): Boolean = a != null && b != null && (a == b || canonical(a) == canonical(b))
 
-        private fun canonical(id: String): String = TimeZone.getCanonicalID(id) ?: id
+        private fun canonical(id: String): String = canonicalZone(id) ?: id
 
         /** Those that have every word of [query] in a name or as the offset; [titles] is how the regions are called here */
         fun find(zones: List<Zone>, query: String, titles: Map<ZoneRegion, String>, now: Long): List<Zone> {
