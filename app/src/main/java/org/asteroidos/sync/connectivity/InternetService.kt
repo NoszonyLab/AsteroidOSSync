@@ -37,6 +37,7 @@ import org.asteroidos.sync.connectivity.IConnectivityService.Direction
 import org.asteroidos.sync.internet.AddressPolicy
 import org.asteroidos.sync.internet.BluetoothTransport
 import org.asteroidos.sync.internet.InternetProxy
+import org.asteroidos.sync.internet.MeteredUse
 import org.asteroidos.sync.internet.PhoneUplink
 import org.asteroidos.sync.internet.RfcommPath
 import org.asteroidos.sync.utils.AsteroidUUIDS
@@ -53,6 +54,7 @@ import kotlin.math.min
 class InternetService(private val ctx: Context, private val device: IAsteroidDevice) :
     IConnectivityService, SharedPreferences.OnSharedPreferenceChangeListener {
     private val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val use = MeteredUse(prefs)
     private val handler = Handler(Looper.getMainLooper())
     private val retry = Runnable { connect() }
     private val power = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -152,7 +154,7 @@ class InternetService(private val ctx: Context, private val device: IAsteroidDev
 
     /** One channel, from connecting to its end */
     private inner class Link(private val target: BluetoothDevice, private val channel: Int) : InternetProxy.Listener {
-        private val uplink = PhoneUplink(ctx, prefs)
+        private val uplink = PhoneUplink(ctx, prefs, use)
 
         // main thread
         var active = false

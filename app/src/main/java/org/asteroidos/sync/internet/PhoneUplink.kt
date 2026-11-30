@@ -30,14 +30,11 @@ import androidx.annotation.RequiresApi
 import java.net.InetAddress
 import java.net.NetworkInterface
 import java.net.SocketException
-import java.util.concurrent.atomic.AtomicLong
 
 /** The network that the phone's apps use by default */
-class PhoneUplink(ctx: Context, private val prefs: SharedPreferences) :
+class PhoneUplink(ctx: Context, private val prefs: SharedPreferences, private val use: MeteredUse) :
     ConnectivityManager.NetworkCallback(), Uplink, AddressPolicy.Settings {
     private val connectivity = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-    private var day = prefs.getLong(PREF_USED_DAY, 0)
-    private val used = AtomicLong(prefs.getLong(PREF_USED, 0))
 
     @Volatile private var network: Network? = null
     @Volatile private var online = false
@@ -58,8 +55,7 @@ class PhoneUplink(ctx: Context, private val prefs: SharedPreferences) :
         online = false
     }
 
-    /** Writes the counter, which is not done for every packet */
-    fun save() = prefs.edit().putLong(PREF_USED, used.get()).putLong(PREF_USED_DAY, day).apply()
+    fun save() = use.save()
 
     override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
         this.network = network
@@ -75,18 +71,10 @@ class PhoneUplink(ctx: Context, private val prefs: SharedPreferences) :
         if (network == this.network) online = false
     }
 
-    override fun remaining(): Long {
-        val today = System.currentTimeMillis() / DAY_MS
-        if (today != day) {
-            day = today
-            used.set(0)
-        }
-        val limit = prefs.getInt(PREF_METERED_LIMIT, PREF_METERED_LIMIT_DEFAULT)
-        return if (limit <= 0) Long.MAX_VALUE else limit * 1000000L - used.get()
-    }
+    override fun remaining(): Long = use.remaining()
 
     override fun used(bytes: Int, metered: Boolean) {
-        if (metered) used.addAndGet(bytes.toLong())
+        if (metered) use.add(bytes)
     }
 
     override fun resolve(query: ByteArray, answer: Uplink.Answer) {
@@ -125,8 +113,5 @@ class PhoneUplink(ctx: Context, private val prefs: SharedPreferences) :
 
         /** Connections to private addresses, such as those of the home network */
         const val PREF_ALLOW_LAN = "allowLan"
-        private const val PREF_USED = "meteredUsed"
-        private const val PREF_USED_DAY = "meteredUsedDay"
-        private const val DAY_MS = 24 * 60 * 60 * 1000L
     }
 }

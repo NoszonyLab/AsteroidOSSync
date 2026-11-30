@@ -24,6 +24,7 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothSocket
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Looper
 import org.asteroidos.sync.asteroid.IAsteroidDevice
 import org.asteroidos.sync.internet.DNS
@@ -44,6 +45,8 @@ import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowBluetoothDevice
 import org.robolectric.shadows.ShadowBluetoothSocket
+import org.robolectric.shadows.ShadowNetwork
+import org.robolectric.shadows.ShadowNetworkCapabilities
 import org.robolectric.shadows.ShadowPowerManager
 import java.io.IOException
 import java.io.InputStream
@@ -265,6 +268,36 @@ class InternetServiceTest {
         hold.countDown()
         until { callbacks().size == 1 && !isAwake() }
         assertEquals(listOf(true, false), priority)
+    }
+
+    private fun metered() = callbacks().forEach {
+        it.onCapabilitiesChanged(ShadowNetwork.newInstance(1), ShadowNetworkCapabilities.newInstance().apply {
+            shadowOf(this).addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            shadowOf(this).removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        })
+    }
+
+    /** What both links have used is counted, although the old one ends after the new one has begun */
+    @Test
+    fun counts() {
+        val prefs = app.getSharedPreferences(InternetService.PREFS_NAME, Context.MODE_PRIVATE)
+        val hold = CountDownLatch(1)
+        onSocket = { if (sockets.size == 1) it.hold = hold }
+        psm(1)
+        until { callbacks().size == 1 }
+        metered()
+        Link(sockets[0]).ask(1000)
+        until { priority.size == 1 }
+        psm(2)
+        until { callbacks().size == 2 }
+        metered()
+        hold.countDown()
+        until { prefs.getLong("meteredUsed", 0) >= 1000 }
+        Link(sockets[1]).ask(500)
+        until { priority.lastOrNull() == true && priority.size >= 3 }
+        psm(0)
+        until { callbacks().isEmpty() }
+        assertEquals(1500, prefs.getLong("meteredUsed", 0))
     }
 
     companion object {
