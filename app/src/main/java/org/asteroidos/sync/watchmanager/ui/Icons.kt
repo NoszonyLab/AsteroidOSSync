@@ -56,7 +56,7 @@ object WatchIcons {
 
     private val pages = mapOf(
         "display" to Display, "nightstand" to Moon, "quickpanel" to Panel, "sound" to Sound, "wallpaper" to Picture,
-        "face" to SyncIcons.Clock, "launcher" to Launcher, "time" to SyncIcons.Clock, "date" to Date, "units" to Units,
+        "launcher" to Launcher, "time" to SyncIcons.Clock, "date" to Date, "units" to Units,
         "language" to SyncIcons.Globe, "timezone" to SyncIcons.Globe, "bluetooth" to SyncIcons.Bluetooth, "wifi" to Wifi,
         "usb" to Usb, "power" to Power, "about" to About,
     )

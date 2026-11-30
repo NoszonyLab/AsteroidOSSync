@@ -64,7 +64,7 @@ import org.asteroidos.sync.watchmanager.protocol.Schema
 
 private val groups = listOf(
     listOf("display", "nightstand", "quickpanel", "sound"),
-    listOf("wallpaper", "face", "launcher"),
+    listOf("wallpaper", "launcher"),
     listOf("time", "date", "units", "language", "timezone"),
     listOf("bluetooth", "wifi", "usb", "power", "about"),
 )

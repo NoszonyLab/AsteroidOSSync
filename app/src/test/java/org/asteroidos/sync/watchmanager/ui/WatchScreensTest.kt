@@ -87,7 +87,7 @@ class WatchScreensTest(private val language: String, private val mode: String) {
     private fun Tabbed(tab: WatchTab, content: @Composable () -> Unit) = TabbedPage(WatchTab.entries, tab, {}) { content() }
 
     @Test
-    fun settings() = draw("settings") { Tabbed(WatchTab.SETTINGS) { SettingsScreen(sampleSchema, 104.dp) {} } }
+    fun settings() = draw("settings") { Tabbed(WatchTab.SETTINGS) { SettingsPages(sampleSchema, 104.dp, {}, null) { host } } }
 
     @Test
     fun settingsLoading() = draw("settings-loading") { SettingsScreen(null, 16.dp) {} }

@@ -29,7 +29,6 @@ private val pages = mapOf(
     "quickpanel" to R.string.wm_page_quickpanel,
     "sound" to R.string.wm_page_sound,
     "wallpaper" to R.string.wm_page_wallpaper,
-    "face" to R.string.wm_page_face,
     "launcher" to R.string.wm_page_launcher,
     "time" to R.string.wm_page_time,
     "date" to R.string.wm_page_date,

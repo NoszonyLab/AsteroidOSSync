@@ -75,8 +75,8 @@ import org.asteroidos.sync.watchmanager.protocol.Schema
 
 private const val FACE = "face.current"
 
-/** Pages with only one of these open as the pictures themselves */
-private val pictures = setOf(Wallpapers.KEY, FACE)
+/** The page of the face is the tab of the faces */
+private const val FACE_PAGE = "face"
 
 /** The list whose names the phone can tell more about */
 private const val ZONES = "zones"
@@ -204,7 +204,8 @@ fun SettingsPages(
     val host = rememberHost(remember { { picking = it.key } })
     // Without a description for a moment, what there was stays
     val known = rememberLast(schema)
-    val place = known?.let { place(it, pageId, picking) } ?: Place(Step.LIST, null, null)
+    val pages = remember(known) { known?.let { all -> Schema(all.pages.filter { it.id != FACE_PAGE }) } }
+    val place = pages?.let { place(it, pageId, picking) } ?: Place(Step.LIST, null, null)
     val back = {
         when (place.screen) {
             Step.LIST -> {}
@@ -229,7 +230,7 @@ fun SettingsPages(
         val page = shown?.page
         val field = shown?.field
         when {
-            screen == Step.LIST || known == null -> SettingsScreen(known, bottomSpace) { pageId = it }
+            screen == Step.LIST || known == null -> SettingsScreen(pages, bottomSpace) { pageId = it }
             // Drawn in by the back gesture
             screen == Step.PAGE -> (page ?: place.page)?.let {
                 // Another page that comes while one is leaving is another
@@ -257,7 +258,7 @@ private class Place(val screen: Step, val page: Schema.Page?, val field: Schema.
 private fun place(schema: Schema, pageId: String?, picking: String?): Place {
     val page = schema.pages.find { it.id == pageId } ?: return Place(Step.LIST, null, null)
     // Nothing else is on these pages
-    val only = page.fields.singleOrNull()?.takeIf { (it.type as? Schema.FieldType.Item)?.let { type -> it.key in pictures || type.list == ZONES } == true }
+    val only = page.fields.singleOrNull()?.takeIf { (it.type as? Schema.FieldType.Item)?.let { type -> it.key == Wallpapers.KEY || type.list == ZONES } == true }
     if (only != null) return Place(Step.PICTURES, page, only, true)
     val field = picking?.let { schema.field(it) }?.takeIf { it.type is Schema.FieldType.Item }
     return if (field == null) Place(Step.PAGE, page, null) else Place(Step.PICTURES, page, field)

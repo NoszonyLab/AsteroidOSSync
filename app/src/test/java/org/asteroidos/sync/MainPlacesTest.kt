@@ -33,6 +33,7 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -48,6 +49,7 @@ import org.asteroidos.sync.services.SynchronizationService
 import org.asteroidos.sync.utils.AsteroidUUIDS
 import org.asteroidos.sync.watchmanager.android.FakeDevice
 import org.asteroidos.sync.watchmanager.android.WatchManager
+import org.asteroidos.sync.watchmanager.protocol.Type
 import org.asteroidos.sync.watchmanager.ui.sampleBody
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -205,6 +207,9 @@ class MainPlacesTest {
         }
         staysWhere("faces 31") { activity.recreate() }
         staysWhere("faces 31") { compose.onNodeWithText("faces 31").performClick() }
+        // The value of the field, which the settings do not show, reaches the tab
+        compose.onNode(hasText("faces 31") and isSelected()).assertExists()
+        assertTrue(device.written.any { it.first == Type.SET })
     }
 
     @Test

@@ -209,15 +209,30 @@ class PlacesTest {
     }
 
     @Test
-    fun facesOpenAtOnceAndLeadBackToTheSettings() {
+    fun theFaceIsOnlyATab() {
         settings()
-        open("Watch face")
-        compose.onAllNodesWithText("Change").assertCountEquals(0)
-        compose.onAllNodesWithText("send").assertCountEquals(0)
-        compose.onAllNodesWithText("Digital Rings").onFirst().assertExists()
-        compose.waitForIdle()
-        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
-        compose.onNodeWithText("Display").assertExists()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Wallpaper"))
+        compose.onAllNodesWithText("Watch face").assertCountEquals(0)
+        // Nor among the pages that are not known
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Gestures"))
+        compose.onAllNodesWithText("Watch face").assertCountEquals(0)
+        compose.onAllNodesWithText("Face").assertCountEquals(0)
+    }
+
+    /** Nothing stays behind of a group that has no page */
+    @Test
+    fun aGroupWithoutPagesLeavesNoGap() {
+        schema = Schema(sampleSchema.pages.filter { it.id in setOf("display", "face", "time") })
+        settings()
+        assertEquals(place("Display").bottom + 16, place("Time").top)
+    }
+
+    @Test
+    fun withNothingButTheFaceTheListIsEmpty() {
+        schema = Schema(sampleSchema.pages.filter { it.id == "face" })
+        settings()
+        compose.onAllNodesWithText("Watch face").assertCountEquals(0)
+        compose.onNodeWithText("Settings").assertExists()
     }
 
     /** A face among other settings is still chosen behind its button */
