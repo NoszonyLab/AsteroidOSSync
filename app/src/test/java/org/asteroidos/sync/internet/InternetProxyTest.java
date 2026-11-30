@@ -625,6 +625,29 @@ public class InternetProxyTest {
         org.junit.Assert.assertArrayEquals(big, mWatch.data.toByteArray());
     }
 
+    /** Nothing moves, and the watch sleeps instead of closing it */
+    @Test
+    public void fastQuiet() throws Exception {
+        Classic c = fast(1);
+        long start = System.nanoTime();
+        assertNotNull(next(-CONTROL_RESUME, 25));
+        assertTrue((System.nanoTime() - start) / 1000000 > 15000);
+        waitClosed(c);
+        assertEquals(1, mEnded.getCount());
+    }
+
+    /** Somebody who connects at the very end */
+    @Test
+    public void fastAcceptedTooLate() throws Exception {
+        ask(1);
+        FastPath.Listener listener = mFastListener;
+        mProxy.stop();
+        assertTrue(mEnded.await(5, TimeUnit.SECONDS));
+        Classic c = new Classic();
+        listener.onAccepted(c);
+        waitClosed(c);
+    }
+
     /** The end of a transfer is confirmed as well, without more to come */
     @Test
     public void fastConfirmsTheRest() throws Exception {

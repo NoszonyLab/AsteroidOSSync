@@ -77,6 +77,8 @@ public final class InternetProxy implements Mux.Events, Session.Control {
     private static final int QUIET_MS = 4000;
     private static final int FAST_WAIT_MS = 20000;
     private static final int FAST_CHECK_MS = 2000;
+    /** The watch closes it after 8 s, unless it sleeps */
+    private static final int FAST_QUIET_MS = 20000;
     private static final int FAST_TICK_MS = 500;
     private static final int FAST_GRACE_MS = 3000;
     private static final int FAST_STALL_MS = 3000;
@@ -116,6 +118,8 @@ public final class InternetProxy implements Mux.Events, Session.Control {
     private byte[] mToken;
     private boolean mToldFast;
     private final ConcurrentLinkedQueue<Runnable> mTasks = new ConcurrentLinkedQueue<>();
+    private final ConcurrentLinkedQueue<Transport> mAccepted = new ConcurrentLinkedQueue<>();
+    private volatile boolean mOver;
     private final AtomicBoolean mStopping = new AtomicBoolean();
     private volatile Throwable mCause;
     private final Thread mLoop = new Thread(this::run, "internet");
@@ -278,6 +282,8 @@ public final class InternetProxy implements Mux.Events, Session.Control {
         mMux.shutdown(LINK);
         for (SelectionKey key : mSelector.keys()) closeQuietly(key.channel());
         closeFast();
+        mOver = true;
+        closeAccepted();
         closeQuietly(mSelector);
         mPipe.close();
         if (mActive) mListener.onActive(false);
@@ -286,6 +292,7 @@ public final class InternetProxy implements Mux.Events, Session.Control {
 
     private void step() throws IOException {
         for (Runnable task; (task = mTasks.poll()) != null; ) task.run();
+        for (Transport t; (t = mAccepted.poll()) != null; ) accepted(t);
         stepFast();
         stepPipe(mPipe);
         if (mPipe.broken != null && mPipe.incoming.isEmpty()) {
@@ -305,7 +312,7 @@ public final class InternetProxy implements Mux.Events, Session.Control {
         for (MuxStream s : mMux.streams())
             if (s.end instanceof SocketEnd) ((SocketEnd) s.end).arm();
 
-        if (!mTasks.isEmpty() || mPipe.isWorkPending() || (mFast != null && mFast.isWorkPending()))
+        if (!mTasks.isEmpty() || !mAccepted.isEmpty() || mPipe.isWorkPending() || (mFast != null && mFast.isWorkPending()))
             mSelector.selectNow();
         else if (!mMux.isOnline() || mActive || mFast != null || mFastListening || mSession.isResuming())
             mSelector.select(500);
@@ -431,7 +438,7 @@ public final class InternetProxy implements Mux.Events, Session.Control {
     private boolean isFastUnwanted(long now) {
         if (now < mFastCheck) return false;
         mFastCheck = now + FAST_CHECK_MS;
-        return mFastPath.isPowerSaving() || !mFastPath.isAllowed();
+        return mFastPath.isPowerSaving() || !mFastPath.isAllowed() || now - mLastTraffic >= FAST_QUIET_MS;
     }
 
     /** The connection, but not the wait for another one */
@@ -463,6 +470,17 @@ public final class InternetProxy implements Mux.Events, Session.Control {
         }
     }
 
+    /** From any thread, also when all is over */
+    private void onAccepted(Transport transport) {
+        mAccepted.add(transport);
+        if (mOver) closeAccepted();
+        else mSelector.wakeup();
+    }
+
+    private void closeAccepted() {
+        for (Transport t; (t = mAccepted.poll()) != null; ) closeQuietly(t);
+    }
+
     private void accepted(Transport transport) {
         if (!mFastListening) {
             closeQuietly(transport);
@@ -483,7 +501,7 @@ public final class InternetProxy implements Mux.Events, Session.Control {
             mSession.setAttempt(attempt);
             int refusal = mFastPath == null || !mFastPath.isAllowed() ? REFUSE_OFF
                     : mFastPath.isPowerSaving() ? REFUSE_POWER_SAVING : 0;
-            if (refusal == 0 && !mFastPath.open(t -> post(() -> accepted(t)))) refusal = REFUSE_OFF;
+            if (refusal == 0 && !mFastPath.open(this::onAccepted)) refusal = REFUSE_OFF;
             if (refusal != 0) {
                 mSession.control(Session.PATH_LE, CONTROL_REFUSE, (byte) attempt, (byte) refusal);
                 return;
@@ -509,6 +527,7 @@ public final class InternetProxy implements Mux.Events, Session.Control {
             mFastUntil = 0;
             mSession.control(Session.PATH_FAST, CONTROL_READY, (byte) attempt);
             mSession.fastUp();
+            traffic();
             mFastSince = mProgress = now();
             mConfirmed = mWindowConfirmed = mSession.confirmed();
             mTicks = mBusyTicks = 0;
