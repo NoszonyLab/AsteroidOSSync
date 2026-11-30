@@ -21,6 +21,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PointF
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,6 +31,7 @@ import org.asteroidos.sync.watchmanager.protocol.Item
 import org.asteroidos.sync.watchmanager.protocol.Schema
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.random.Random
 
 /** A watch for the screens */
 class SampleHost(zones: List<Item> = sampleZones, private val onPick: (Schema.Field) -> Unit = {}) : FieldHost {
@@ -63,7 +66,8 @@ class SampleHost(zones: List<Item> = sampleZones, private val onPick: (Schema.Fi
         onPick(field)
     }
 
-    override suspend fun preview(list: String, id: String): ImageBitmap = dial(id.filter { it.isDigit() }.toInt())
+    override suspend fun preview(list: String, id: String): ImageBitmap =
+        id.filter { it.isDigit() }.toInt().let { if (list == "wallpapers") wallpaper(it) else dial(it) }
 }
 
 /** 30 November 2026, 18:46 UTC */
@@ -96,6 +100,34 @@ fun dial(seed: Int): ImageBitmap {
     }
     canvas.drawLine(96f, 96f, 96f, 40f, paint)
     canvas.drawLine(96f, 96f, 96f + 36, 96f + 20f * (seed % 3), paint)
+    return bitmap.asImageBitmap()
+}
+
+/** A mesh of triangles whose colours go from one corner to the other */
+fun wallpaper(seed: Int, size: Int = 192): ImageBitmap {
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val paint = Paint()
+    val random = Random(seed)
+    val count = 7
+    val step = size.toFloat() / (count - 1)
+    val corner = Array(count + 2) { y ->
+        Array(count + 2) { x ->
+            PointF((x - 0.5f + random.nextFloat() * 0.7f - 0.35f) * step, (y - 0.5f + random.nextFloat() * 0.7f - 0.35f) * step)
+        }
+    }
+    for (y in 0..count) for (x in 0..count) for (half in 0..1) {
+        val ends = listOf(corner[y][x + 1], corner[y + 1][x], if (half == 0) corner[y][x] else corner[y + 1][x + 1])
+        val way = ((x + y).toFloat() / (2 * count)).coerceIn(0f, 1f)
+        val hue = (seed * 55f + 190 + 70 * way) % 360
+        paint.color = Color.HSVToColor(floatArrayOf(hue, 0.75f - 0.2f * way, 0.4f + 0.4f * way + random.nextFloat() * 0.15f))
+        canvas.drawPath(Path().apply {
+            moveTo(ends[0].x, ends[0].y)
+            lineTo(ends[1].x, ends[1].y)
+            lineTo(ends[2].x, ends[2].y)
+            close()
+        }, paint)
+    }
     return bitmap.asImageBitmap()
 }
 

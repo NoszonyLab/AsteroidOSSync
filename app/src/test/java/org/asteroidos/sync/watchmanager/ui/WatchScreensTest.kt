@@ -188,7 +188,7 @@ class WatchScreensTest(private val language: String, private val mode: String) {
     fun wallpaperFailed() = wallpapers("wallpapers-failed", Wallpapers.State.Failed(Failure(Failure.STALLED)))
 
     @Test
-    fun crop() = draw("crop") { CropScreen(dial(3), 1f, true, {}) {} }
+    fun crop() = draw("crop") { CropScreen(wallpaper(3, 768), 1f, true, {}) {} }
 
     private val packages = listOf(
         WatchPackage("asteroid-charge-control", "1.0-r0", "Charge Control", null, 84_000, true),

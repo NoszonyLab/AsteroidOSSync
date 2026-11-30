@@ -35,6 +35,7 @@ AsteroidOS Sync
 
 # Table of Contents 
 * [About The Project](#about-the-project) 
+* [Screenshots](#screenshots)
 * [Getting Started](#getting-started)
   * [Development Instructions](#development-instructions)
   * [Architecture of AsteroidOSSync](#architecture-of-asteroidossync) 
@@ -61,6 +62,23 @@ AsteroidOS is built upon a rock-solid base system. Qt and QML are used for fast 
 ### Community-friendly
 
 Since its creation in 2015, AsteroidOS has been led by Florent Revest, but is open towards external contribution and collaboration. The project is still in active development and if you want to help, make sure to check the Get Involved page.
+
+# Screenshots
+
+| | Watch | Watch faces | Apps | Settings | More settings |
+|---|---|---|---|---|---|
+| Light | ![Watch, light](docs/screenshots/main-light.png) | ![Watch faces, light](docs/screenshots/faces-light.png) | ![Apps, light](docs/screenshots/apps-light.png) | ![Settings, light](docs/screenshots/settings-light.png) | ![More settings, light](docs/screenshots/settings-end-light.png) |
+| Dark | ![Watch, dark](docs/screenshots/main-dark.png) | ![Watch faces, dark](docs/screenshots/faces-dark.png) | ![Apps, dark](docs/screenshots/apps-dark.png) | ![Settings, dark](docs/screenshots/settings-dark.png) | ![More settings, dark](docs/screenshots/settings-end-dark.png) |
+
+| | Display | Night stand | Quick panel | Wallpaper | Crop |
+|---|---|---|---|---|---|
+| Light | ![Display, light](docs/screenshots/display-light.png) | ![Night stand, light](docs/screenshots/nightstand-light.png) | ![Quick panel, light](docs/screenshots/quickpanel-light.png) | ![Wallpaper, light](docs/screenshots/wallpaper-light.png) | ![Crop, light](docs/screenshots/crop-light.png) |
+| Dark | ![Display, dark](docs/screenshots/display-dark.png) | ![Night stand, dark](docs/screenshots/nightstand-dark.png) | ![Quick panel, dark](docs/screenshots/quickpanel-dark.png) | ![Wallpaper, dark](docs/screenshots/wallpaper-dark.png) | ![Crop, dark](docs/screenshots/crop-dark.png) |
+
+| | Time zone | Wi-Fi | Notifications | Weather |
+|---|---|---|---|---|
+| Light | ![Time zone, light](docs/screenshots/timezone-light.png) | ![Wi-Fi, light](docs/screenshots/wifi-light.png) | ![Notifications, light](docs/screenshots/notifications-light.png) | ![Weather, light](docs/screenshots/weather-light.png) |
+| Dark | ![Time zone, dark](docs/screenshots/timezone-dark.png) | ![Wi-Fi, dark](docs/screenshots/wifi-dark.png) | ![Notifications, dark](docs/screenshots/notifications-dark.png) | ![Weather, dark](docs/screenshots/weather-dark.png) |
 
 # Getting Started 
 
