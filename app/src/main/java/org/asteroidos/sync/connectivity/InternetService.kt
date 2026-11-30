@@ -171,24 +171,31 @@ class InternetService(private val ctx: Context, private val device: IAsteroidDev
                 // requires the encryption of the bond and refuses without it.
                 opened = target.createInsecureL2capChannel(channel)
                 synchronized(this) {
-                    if (stopped) return
+                    if (stopped) {
+                        close(opened)
+                        return
+                    }
                     socket = opened
                 }
                 opened.connect()
                 synchronized(this) {
                     if (stopped) return
                     uplink.start()
-                    val created = InternetProxy(BluetoothTransport(opened), uplink, AddressPolicy(uplink),
-                        RfcommPath(ctx, target, prefs), this)
+                    val created = try {
+                        Log.d(TAG, "L2CAP MTU ${opened.maxTransmitPacketSize} out, ${opened.maxReceivePacketSize} in")
+                        InternetProxy(BluetoothTransport(opened), uplink, AddressPolicy(uplink),
+                            RfcommPath(ctx, target, prefs), this)
+                    } catch (e: Exception) {
+                        uplink.stop()
+                        throw e
+                    }
                     proxy = created
-                    Log.d(TAG, "L2CAP MTU ${opened.maxTransmitPacketSize} out, ${opened.maxReceivePacketSize} in")
                     created.start()
                 }
             } catch (e: IOException) {
                 failed(opened, e)
-            } catch (e: SecurityException) {
-                failed(opened, e)
-            } catch (e: IllegalArgumentException) {
+            } catch (e: RuntimeException) {
+                // not only what is declared: sockets of some phones throw others
                 failed(opened, e)
             }
         }
