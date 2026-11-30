@@ -62,6 +62,7 @@ import org.asteroidos.sync.connectivity.ScreenshotService;
 import org.asteroidos.sync.connectivity.SilentModeService;
 import org.asteroidos.sync.connectivity.TimeService;
 import org.asteroidos.sync.connectivity.WeatherService;
+import org.asteroidos.sync.watchmanager.android.WatchManager;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -430,6 +431,7 @@ public class SynchronizationService extends Service implements IAsteroidDevice, 
             registerBleService(new ScreenshotService(getApplicationContext(), this));
             registerBleService(new TimeService(getApplicationContext(), this));
             registerBleService(new InternetService(getApplicationContext(), this));
+            WatchManager.of(this).services(this).forEach(this::registerBleService);
         }
 
         ContextCompat.registerReceiver(this, mBtStateReceiver,
