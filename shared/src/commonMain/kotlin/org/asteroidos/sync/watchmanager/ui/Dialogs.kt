@@ -139,7 +139,7 @@ private fun startValue(key: String, argument: Schema.Argument): Any? = when (val
 }
 
 /** What is sent for what was typed; null when it cannot be sent, [Unit] when it is left out */
-internal fun argumentValue(argument: Schema.Argument, typed: Any?): Any? = when (val type = argument.type) {
+fun argumentValue(argument: Schema.Argument, typed: Any?): Any? = when (val type = argument.type) {
     is ArgumentType.Text -> {
         val text = typed as? String ?: ""
         when {

@@ -26,6 +26,8 @@ kotlin {
     jvm {
         compilerOptions {
             jvmTarget = JvmTarget.JVM_17
+            // Not experimental any more in the version of the app
+            optIn.add("androidx.compose.material3.ExperimentalMaterial3ExpressiveApi")
         }
     }
 
@@ -36,6 +38,9 @@ kotlin {
             api(libs.compose.resources)
         }
         androidMain.dependencies {
+            // What the app has, and not the older ones Compose Multiplatform is made of
+            implementation(project.dependencies.platform(libs.androidx.compose.bom))
+            implementation(libs.androidx.compose.material3)
             implementation(libs.androidx.activity.compose)
             implementation(libs.androidx.lifecycle.runtime.compose)
         }

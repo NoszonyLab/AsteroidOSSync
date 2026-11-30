@@ -57,9 +57,12 @@ private val problems = mapOf(
     PublicKey.Problem.BAD to Res.string.wm_err_bad_key,
 )
 
+@Composable
+actual fun KeyInput(title: String, text: String, onChange: (String) -> Unit) = KeyInput(title, text, onChange) { Github.keys(it) }
+
 /** A public key: pasted, of a file, of an account on GitHub */
 @Composable
-internal fun KeyInput(title: String, text: String, onChange: (String) -> Unit, find: suspend (String) -> List<String> = { Github.keys(it) }) =
+fun KeyInput(title: String, text: String, onChange: (String) -> Unit, find: suspend (String) -> List<String>) =
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val context = LocalContext.current
         val scope = rememberCoroutineScope()
