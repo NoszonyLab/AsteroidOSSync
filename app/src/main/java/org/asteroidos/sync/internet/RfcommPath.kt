@@ -61,18 +61,37 @@ class RfcommPath(ctx: Context, private val device: BluetoothDevice, private val 
         } catch (e: SecurityException) {
             Log.w(TAG, e)
         }
+        close()
         return false
     }
 
     private fun accept(server: BluetoothServerSocket, listener: FastPath.Listener) {
-        try {
-            while (true) {
-                val socket = server.accept()
+        while (true) {
+            val socket = try {
+                server.accept()
+            } catch (_: IOException) {
+                return // closed
+            } catch (e: RuntimeException) {
+                Log.w(TAG, e)
+                return
+            }
+            try {
                 if (socket.remoteDevice.address == device.address) listener.onAccepted(BluetoothTransport(socket))
                 else socket.close()
+            } catch (e: IOException) {
+                broken(socket, e)
+            } catch (e: RuntimeException) {
+                broken(socket, e)
             }
+        }
+    }
+
+    /** The next one may be better */
+    private fun broken(socket: BluetoothSocket, e: Exception) {
+        Log.w(TAG, e)
+        try {
+            socket.close()
         } catch (_: IOException) {
-            // closed
         }
     }
 
