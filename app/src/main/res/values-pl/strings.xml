@@ -28,7 +28,7 @@
     <string name="intro_slide4_subtitle">Aby zsynchronizować powiadomienia z zegarkiem, włącz \"AsteroidOS Sync\" w następującym menu:</string>
     <string name="weather_settings">Ustawienia pogody</string>
     <string name="enter_city_name">Wpisz nazwę miasta:</string>
-    <string name="unpair">Rozłącz</string>
+    <string name="unpair">Usuń parowanie</string>
     <string name="scanning">Skanowanie…</string>
     <string name="downloading">Pobieranie…</string>
     <string name="downloaded">Pobrane</string>
@@ -37,7 +37,7 @@
     <string name="explain_app_prefs">Powiadomienia z twoich aplikacji pojawią się tutaj</string>
     <string name="notification_type_default">Domyślne</string>
     <string name="notification_type_no_notif">Brak powiadomienia</string>
-    <string name="notification_type_silent">Milczący</string>
+    <string name="notification_type_silent">Ciche</string>
     <string name="notification_type_vibra">Wibracje</string>
     <string name="notification_type_strong_vibra">Silna wibracja</string>
     <string name="position_indicator">Wskaźnik pozycji</string>
@@ -78,4 +78,21 @@
     <string name="location_disabled_title">Lokalizacja wyłączona</string>
     <string name="intro_slide6_title">Powiadomienia na telefonie/urządzeniu</string>
     <string name="intro_slide6_subtitle">Pokazuje aktualny stan połączenia zegarka.</string>
+    <string name="share_internet_fast">Szybki tor przez klasyczny Bluetooth</string>
+    <string name="share_internet_fast_summary">Duże transfery na czas trwania przechodzą na klasyczny Bluetooth. Bez tego wszystko idzie przez Bluetooth LE.</string>
+    <string name="connect">Połącz</string>
+    <string name="disconnect">Rozłącz</string>
+    <string name="watch">Zegarek</string>
+    <string name="watch_battery">bateria zegarka</string>
+    <string name="watch_faces">Tarcze</string>
+    <string name="apps">Aplikacje</string>
+    <string name="back">Wstecz</string>
+    <string name="search_again">Szukaj ponownie</string>
+    <string name="get_started">Zaczynamy</string>
+    <string name="permissions">Uprawnienia</string>
+    <string name="permissions_granted">%1$d z %2$d</string>
+    <string name="allow">Zezwól</string>
+    <string name="done">Gotowe</string>
+    <string name="find_a_watch">Znajdź zegarek</string>
+    <string name="go_on">Dalej</string>
 </resources>

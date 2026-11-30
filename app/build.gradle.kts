@@ -26,14 +26,11 @@ android {
     sourceSets {
         named("main") {
             java {
-                directories += "src/main/lib/android-ripple-background/library/src/main/java/"
-                directories += "src/main/lib/material-intro-screen/material-intro-screen/src/main/java/"
                 directories += "src/main/lib/powerampapi/poweramp_api_lib/src/"
                 directories += "src/main/lib/easyweather/src/main/java/"
             }
             res {
-                directories += "src/main/lib/android-ripple-background/library/src/main/res/"
-                directories += "src/main/lib/material-intro-screen/material-intro-screen/src/main/res/"
+                directories += "src/main/lib/roboto-flex/res/"
                 directories += "src/main/lib/powerampapi/poweramp_api_lib/res/"
             }
         }
@@ -67,14 +64,11 @@ dependencies {
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.jar"))))
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
-    testImplementation(libs.roborazzi.compose)
+    testImplementation(libs.roborazzi)
     testImplementation(platform(libs.androidx.compose.bom))
     testImplementation(libs.androidx.compose.ui.test.junit4)
     debugImplementation(platform(libs.androidx.compose.bom))
     debugImplementation(libs.androidx.compose.ui.test.manifest)
-    implementation(libs.androidx.appcompat)
-    implementation(libs.androidx.cardview)
-    implementation(libs.material)
     implementation(libs.androidx.core)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)

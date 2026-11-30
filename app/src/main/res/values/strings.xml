@@ -79,4 +79,21 @@
     <string name="location_disabled_title">Location disabled</string>
     <string name="intro_slide6_title">Phone/device Notifications</string>
     <string name="intro_slide6_subtitle">To show the current connection state of the watch.</string>
+    <string name="share_internet_fast">Fast path over classic Bluetooth</string>
+    <string name="share_internet_fast_summary">Large transfers move to classic Bluetooth while they run. Without it, Bluetooth LE carries everything.</string>
+    <string name="connect">Connect</string>
+    <string name="disconnect">Disconnect</string>
+    <string name="watch">Watch</string>
+    <string name="watch_battery">watch battery</string>
+    <string name="watch_faces">Watch faces</string>
+    <string name="apps">Apps</string>
+    <string name="back">Back</string>
+    <string name="search_again">Search again</string>
+    <string name="get_started">Get started</string>
+    <string name="permissions">Permissions</string>
+    <string name="permissions_granted">%1$d of %2$d</string>
+    <string name="allow">Allow</string>
+    <string name="done">Done</string>
+    <string name="find_a_watch">Find a watch</string>
+    <string name="go_on">Continue</string>
 </resources>

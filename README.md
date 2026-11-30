@@ -74,7 +74,7 @@ To get started with a developing for AsteroidOSSync, fork and clone the project,
 
 ### Architecture of AsteroidOSSync
 
-The [MainActivity](./app/src/main/java/org/asteroidos/sync/MainActivity.java) manages the UI fragments based on the current `IAsteroidDevice.ConnectionState` and starts a backend that is responsible for communication with the watch.
+The [MainActivity](./app/src/main/java/org/asteroidos/sync/MainActivity.kt) shows the Compose screens (package `org.asteroidos.sync.ui`) based on the current `IAsteroidDevice.ConnectionState` and starts a backend that is responsible for communication with the watch.
 
 The Bluetooth backend is the [SynchronizationService](./app/src/main/java/org/asteroidos/sync/services/SynchronizationService.java). It is  responsible for talking to the watch via the [AsteroidBleManager](./app/src/main/java/org/asteroidos/sync/asteroid/AsteroidBleManager.java) and loading/unloading a service module that can talk to the watch.
 
