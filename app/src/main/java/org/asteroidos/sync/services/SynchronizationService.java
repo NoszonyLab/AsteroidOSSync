@@ -281,6 +281,11 @@ public class SynchronizationService extends Service implements IAsteroidDevice, 
     }
 
     @Override
+    public final void logSignal() {
+        if (mBleMngr.isReady()) mBleMngr.logSignal();
+    }
+
+    @Override
     public final void registerBleService(IConnectivityService service) {
         bleServices.put(service.getServiceUUID(), service);
         Log.d(TAG, "BLE Service registered: " + service.getServiceUUID());

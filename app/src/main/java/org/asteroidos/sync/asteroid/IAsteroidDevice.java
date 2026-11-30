@@ -48,6 +48,8 @@ public interface IAsteroidDevice {
     void read(UUID characteristic, IServiceCallback callback);
     /** A short connection interval while something is transferred */
     void requestHighPriority(boolean high);
+    /** Strength and PHY of the connection, for the log */
+    void logSignal();
     void registerBleService(IConnectivityService service);
     void unregisterBleService(UUID serviceUUID);
     void registerCallback(UUID characteristicUUID, IServiceCallback callback);

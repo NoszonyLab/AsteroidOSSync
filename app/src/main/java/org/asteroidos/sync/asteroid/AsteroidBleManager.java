@@ -23,6 +23,8 @@ import android.bluetooth.BluetoothGattCharacteristic;
 import android.bluetooth.BluetoothGattService;
 import android.content.Context;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
@@ -75,6 +77,11 @@ public class AsteroidBleManager extends BleManager {
         return chunk;
     };
 
+    /** 15 ms in units of 1.25 ms */
+    private static final int MAX_SHORT_INTERVAL = 12;
+    private static final int PRIORITY_AGAIN_MS = 2500;
+    private static final int PRIORITY_TRIES = 3;
+
     public static final String TAG = AsteroidBleManager.class.toString();
     @Nullable
     public BluetoothGattCharacteristic batteryCharacteristic;
@@ -84,6 +91,10 @@ public class AsteroidBleManager extends BleManager {
     public HashMap<UUID, BluetoothGattCharacteristic> sendingCharacteristics;
     private final HashMap<UUID, BluetoothGattCharacteristic> mReceivingCharacteristics;
     private boolean mIs2M;
+    private boolean mIsShort;
+    private int mPriorityTries;
+    private final Handler mHandler = new Handler(Looper.getMainLooper());
+    private final Runnable mPriorityAgain = this::askHighPriority;
 
     public AsteroidBleManager(@NonNull final Context context, SynchronizationService syncService) {
         super(context);
@@ -92,8 +103,11 @@ public class AsteroidBleManager extends BleManager {
         recvCallbacks = new HashMap<>();
         mReceivingCharacteristics = new HashMap<>();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-            setConnectionParametersListener((device, interval, latency, timeout) -> Log.d(TAG,
-                    "connection interval " + interval * 1.25 + " ms, latency " + latency + ", timeout " + timeout * 10 + " ms"));
+            setConnectionParametersListener((device, interval, latency, timeout) -> {
+                Log.d(TAG, "connection interval " + interval * 1.25 + " ms, latency " + latency + ", timeout "
+                        + timeout * 10 + " ms");
+                mIsShort = interval <= MAX_SHORT_INTERVAL && latency == 0;
+            });
     }
 
     public final void send(UUID characteristic, byte[] data) {
@@ -115,8 +129,12 @@ public class AsteroidBleManager extends BleManager {
 
     /** Also the 2M PHY, which the watch's controller may not have been asked for before */
     public final void requestHighPriority(boolean high) {
-        requestConnectionPriority(high ? ConnectionPriorityRequest.CONNECTION_PRIORITY_HIGH
-                : ConnectionPriorityRequest.CONNECTION_PRIORITY_BALANCED).enqueue();
+        mHandler.removeCallbacks(mPriorityAgain);
+        mPriorityTries = 0;
+        if (high)
+            askHighPriority();
+        else
+            requestConnectionPriority(ConnectionPriorityRequest.CONNECTION_PRIORITY_BALANCED).enqueue();
         if (high && !mIs2M)
             setPreferredPhy(PhyRequest.PHY_LE_2M_MASK, PhyRequest.PHY_LE_2M_MASK, PhyRequest.PHY_OPTION_NO_PREFERRED)
                     .with((device, txPhy, rxPhy) -> {
@@ -125,6 +143,24 @@ public class AsteroidBleManager extends BleManager {
                     })
                     .fail((device, status) -> Log.d(TAG, "PHY not changed: " + status))
                     .enqueue();
+    }
+
+    /** Phones grant it, take it back, or put a latency into it: look whether it is true */
+    private void askHighPriority() {
+        if (!isReady() || (mPriorityTries > 0 && mIsShort)) return;
+        if (mPriorityTries >= PRIORITY_TRIES) {
+            Log.w(TAG, "no short connection interval without latency");
+            return;
+        }
+        mPriorityTries++;
+        requestConnectionPriority(ConnectionPriorityRequest.CONNECTION_PRIORITY_HIGH)
+                .fail((device, status) -> Log.w(TAG, "high priority refused: " + status)).enqueue();
+        mHandler.postDelayed(mPriorityAgain, PRIORITY_AGAIN_MS);
+    }
+
+    public final void logSignal() {
+        readRssi().with((device, rssi) -> Log.d(TAG, "RSSI " + rssi)).enqueue();
+        readPhy().with((device, txPhy, rxPhy) -> Log.d(TAG, "PHY " + txPhy + "/" + rxPhy + " (1: 1M, 2: 2M)")).enqueue();
     }
 
     @NonNull
@@ -139,7 +175,8 @@ public class AsteroidBleManager extends BleManager {
                 mReceivingCharacteristics.clear();
                 if (sendingCharacteristics != null)
                     sendingCharacteristics.clear();
-                mIs2M = false;
+                mIs2M = mIsShort = false;
+                mHandler.removeCallbacks(mPriorityAgain);
             }
         };
     }

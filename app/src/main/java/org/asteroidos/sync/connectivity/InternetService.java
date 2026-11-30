@@ -68,6 +68,7 @@ public class InternetService implements IConnectivityService, SharedPreferences.
     private final SharedPreferences mPrefs;
     private final Handler mHandler = new Handler(Looper.getMainLooper());
     private final Runnable mRetry = this::connect;
+    private final PowerManager mPower;
     private final PowerManager.WakeLock mWakeLock;
 
     // Main thread only
@@ -81,8 +82,8 @@ public class InternetService implements IConnectivityService, SharedPreferences.
         mDevice = device;
         mPrefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         mPrefs.registerOnSharedPreferenceChangeListener(this);
-        PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
-        mWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AsteroidOSSync:internet");
+        mPower = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+        mWakeLock = mPower.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AsteroidOSSync:internet");
         mWakeLock.setReferenceCounted(false);
         device.registerCallback(AsteroidUUIDS.INTERNET_PSM_CHAR, data -> mHandler.post(() -> setPsm(data)));
     }
@@ -264,6 +265,13 @@ public class InternetService implements IConnectivityService, SharedPreferences.
         public void onFast(boolean fast) {
             Log.d(TAG, fast ? "fast path open" : "fast path closed");
             mHandler.post(() -> setFast(this, fast));
+        }
+
+        @Override
+        public void onStats(String text) {
+            Log.d(TAG, text + (mPower.isInteractive() ? ", screen on" : ", screen off")
+                    + (mPower.isDeviceIdleMode() ? ", dozing" : ""));
+            mHandler.post(mDevice::logSignal);
         }
 
         @Override
