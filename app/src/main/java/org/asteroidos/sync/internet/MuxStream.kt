@@ -23,17 +23,17 @@ import java.util.ArrayDeque
 /** A stream of the [Mux] */
 internal class MuxStream(
     private val mux: Mux,
-    @JvmField val id: Int,
-    @JvmField val kind: Int,
-    @JvmField var txWindow: Int,
+    val id: Int,
+    val kind: Int,
+    var txWindow: Int,
 ) {
     private object NoEnd : StreamEnd
 
-    @JvmField var end: StreamEnd = NoEnd
+    var end: StreamEnd = NoEnd
 
     var open = false
-    @JvmField var answered = false
-    @JvmField var live = true
+    var answered = false
+    var live = true
     var ready = false
     var txFin = false
     var rxFin = false

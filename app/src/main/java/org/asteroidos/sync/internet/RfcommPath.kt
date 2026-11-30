@@ -112,7 +112,6 @@ class RfcommPath(ctx: Context, private val device: BluetoothDevice, private val 
         const val PREF_FAST = "classic"
         const val PREF_FAST_DEFAULT = true
 
-        @JvmField
         val SERVICE: UUID = UUID.fromString("00004002-0000-0000-0000-00A57E401D05")
 
         private const val TAG = "RfcommPath"

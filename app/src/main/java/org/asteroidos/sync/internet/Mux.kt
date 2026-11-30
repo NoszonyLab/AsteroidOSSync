@@ -57,11 +57,9 @@ internal class Mux(private val max: Int, features: Int, private val events: Even
     /** What a stream may have under way to the phone */
     var window = WINDOW_SIZE
 
-    @get:JvmName("peerFeatures")
     var peerFeatures = 0
         private set
 
-    @get:JvmName("streams")
     val streams: Collection<MuxStream>
         get() = streamsById.values
 

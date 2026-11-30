@@ -32,7 +32,6 @@ import kotlin.math.min
 internal class Session(mtu: Int, features: Int, events: Mux.Events, private val listener: Control) {
     fun interface Control {
         /** Data is what follows the type; the first byte is the number of the attempt */
-        @Throws(ProtocolException::class)
         fun onControl(path: Int, type: Int, data: ByteArray)
     }
 
@@ -47,7 +46,7 @@ internal class Session(mtu: Int, features: Int, events: Mux.Events, private val 
         var len = 0
     }
 
-    @JvmField val mux = Mux(min(mtu - RECORD_HEADER, RECORD_SEND), features, events)
+    val mux = Mux(min(mtu - RECORD_HEADER, RECORD_SEND), features, events)
     private val out = ByteArray(RECORD_HEADER + min(mtu - RECORD_HEADER, RECORD_SEND))
     private val inputs = arrayOf(Input(), Input())
     private val controls = arrayOf(ArrayDeque<ByteArray>(), ArrayDeque<ByteArray>())
@@ -63,19 +62,16 @@ internal class Session(mtu: Int, features: Int, events: Mux.Events, private val 
     private var stashBytes = 0
     private var delivered = 0
 
-    @JvmField var resent = 0
+    var resent = 0
 
     /** The number of the watch's attempt to get a fast path */
-    @get:JvmName("attempt")
     var attempt = 0
 
     /** Bytes sent on the fast path and not confirmed */
-    @get:JvmName("unacked")
     var unacked = 0
         private set
 
     /** Bytes of the fast path that have been */
-    @get:JvmName("confirmed")
     var confirmed = 0L
         private set
 
@@ -191,7 +187,6 @@ internal class Session(mtu: Int, features: Int, events: Mux.Events, private val 
         if (rxUnacked >= ACK_AFTER) confirm()
     }
 
-    @Throws(ProtocolException::class)
     fun input(path: Int, data: ByteArray, len: Int) {
         val input = inputs[path]
         var at = 0
@@ -226,7 +221,6 @@ internal class Session(mtu: Int, features: Int, events: Mux.Events, private val 
                 (sendsOn(path) && mux.isPending)
 
     /** The next record for a path, or null */
-    @Throws(ProtocolException::class)
     fun output(path: Int): ByteArray? {
         if (!controls[path].isEmpty()) return controls[path].removeFirst()
         if (path == PATH_LE && resend) {
