@@ -16,78 +16,67 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-package org.asteroidos.sync.internet;
+package org.asteroidos.sync.internet
 
-import java.util.ArrayDeque;
+import java.util.ArrayDeque
 
-/** A stream of the {@link Mux} */
-final class MuxStream {
-    private final Mux mMux;
-    final int id;
-    final int kind;
-    StreamEnd end = new StreamEnd() {
-    };
+/** A stream of the [Mux] */
+internal class MuxStream(
+    private val mux: Mux,
+    @JvmField val id: Int,
+    @JvmField val kind: Int,
+    @JvmField var txWindow: Int,
+) {
+    private object NoEnd : StreamEnd
 
-    boolean open;
-    boolean answered;
-    boolean live = true;
-    boolean ready;
-    boolean txFin;
-    boolean rxFin;
-    boolean finTold;
-    int txWindow;
-    int rxWindow = Protocol.WINDOW_SIZE;
+    @JvmField var end: StreamEnd = NoEnd
+
+    var open = false
+    @JvmField var answered = false
+    @JvmField var live = true
+    var ready = false
+    var txFin = false
+    var rxFin = false
+    var finTold = false
+    var rxWindow = WINDOW_SIZE
+
     /** What the far end has not taken yet; never more than a window */
-    final ArrayDeque<byte[]> waiting = new ArrayDeque<>();
-    int waitingOff;
-    int waitingBytes;
+    val waiting = ArrayDeque<ByteArray>()
+    var waitingOff = 0
+    var waitingBytes = 0
 
-    MuxStream(Mux mux, int id, int kind, int txWindow) {
-        mMux = mux;
-        this.id = id;
-        this.kind = kind;
-        this.txWindow = txWindow;
-    }
+    fun wantsRead(): Boolean = live && open && !txFin && !ready && txWindow > 0
 
-    boolean wantsRead() {
-        return live && open && !txFin && !ready && txWindow > 0;
-    }
-
-    boolean wantsWrite() {
-        return !waiting.isEmpty();
-    }
+    fun wantsWrite(): Boolean = !waiting.isEmpty()
 
     /** Accepts a stream that the watch has opened */
-    void accept() {
-        if (!live || answered) return;
-        answered = true;
-        open = true;
-        mMux.control(Protocol.OPEN_OK, id);
+    fun accept() {
+        if (!live || answered) return
+        answered = true
+        open = true
+        mux.control(OPEN_OK, id)
     }
 
-    void refuse(int code) {
-        if (!live || answered) return;
-        answered = true;
-        mMux.control(Protocol.OPEN_FAIL, id, (byte) code);
-        mMux.drop(this);
+    fun refuse(code: Int) {
+        if (!live || answered) return
+        answered = true
+        mux.control(OPEN_FAIL, id, code.toByte())
+        mux.drop(this)
     }
 
-    /** {@link StreamEnd#read} has something to say */
-    void readable() {
-        ready = true;
+    /** [StreamEnd.read] has something to say */
+    fun readable() {
+        ready = true
     }
 
-    void writable() {
-        mMux.flush(this);
-    }
+    fun writable() = mux.flush(this)
 
-    boolean datagram(byte[] data, int len) {
-        return live && open && len <= Protocol.MAX_DGRAM && mMux.bulk(Protocol.DGRAM, id, data, len);
-    }
+    fun datagram(data: ByteArray, len: Int): Boolean =
+        live && open && len <= MAX_DGRAM && mux.bulk(DGRAM, id, data, len)
 
-    void reset(int code) {
-        if (!live) return;
-        mMux.control(Protocol.RESET, id, (byte) code);
-        mMux.drop(this);
+    fun reset(code: Int) {
+        if (!live) return
+        mux.control(RESET, id, code.toByte())
+        mux.drop(this)
     }
 }
