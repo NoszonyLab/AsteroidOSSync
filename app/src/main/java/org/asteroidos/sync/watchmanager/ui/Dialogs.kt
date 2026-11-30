@@ -195,12 +195,13 @@ private fun ArgumentInput(field: Schema.Field, argument: Schema.Argument, typed:
     val title = field.title(argument).let { if (argument.optional) stringResource(R.string.wm_optional, it) else it }
     val valid = argumentValue(argument, typed) != null
     val type = (argument.type as? ArgumentType.Of)?.type
+    val text = argument.type as? ArgumentType.Text
     when {
-        argument.type is ArgumentType.Text -> OutlinedTextField(
+        text != null -> OutlinedTextField(
             typed as? String ?: "", onChange, Modifier.fillMaxWidth(), label = { Text(title) }, singleLine = true,
             isError = !valid && typed != "",
-            visualTransformation = if (argument.type.secret) PasswordVisualTransformation() else VisualTransformation.None,
-            keyboardOptions = if (argument.type.secret) KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password) else KeyboardOptions.Default,
+            visualTransformation = if (text.secret) PasswordVisualTransformation() else VisualTransformation.None,
+            keyboardOptions = if (text.secret) KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password) else KeyboardOptions.Default,
         )
         type is FieldType.Number -> OutlinedTextField(
             typed as? String ?: "", onChange, Modifier.fillMaxWidth(), label = { Text("$title (${type.min}–${type.max})") }, singleLine = true,
