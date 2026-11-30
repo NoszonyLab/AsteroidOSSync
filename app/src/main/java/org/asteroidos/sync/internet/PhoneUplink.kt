@@ -68,7 +68,9 @@ class PhoneUplink(ctx: Context, private val prefs: SharedPreferences, private va
     }
 
     override fun onLost(network: Network) {
-        if (network == this.network) online = false
+        if (network != this.network) return
+        online = false
+        link = null
     }
 
     override fun remaining(): Long = use.remaining()
