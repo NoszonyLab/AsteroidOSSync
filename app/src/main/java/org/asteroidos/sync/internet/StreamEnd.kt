@@ -16,32 +16,24 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-package org.asteroidos.sync.internet;
+package org.asteroidos.sync.internet
 
-/** The phone's end of a stream. Calls come from the thread of the {@link Mux}. */
-interface StreamEnd {
+/** The phone's end of a stream. Calls come from the thread of the [Mux]. */
+internal interface StreamEnd {
     /** The watch's answer to a stream that was opened here */
-    default void opened(int code) {
-    }
+    fun opened(code: Int) {}
 
     /** Bytes taken, -1 if the far end is gone */
-    default int write(byte[] data, int off, int len) {
-        return len;
-    }
+    fun write(data: ByteArray, off: Int, len: Int): Int = len
 
     /** Bytes, 0 for nothing now, -1 at the end, -2 if the far end is gone */
-    default int read(byte[] out, int off, int len) {
-        return -1;
-    }
+    fun read(out: ByteArray, off: Int, len: Int): Int = -1
 
     /** The watch has finished and everything was written */
-    default void fin() {
-    }
+    fun fin() {}
 
-    default void datagram(byte[] data) {
-    }
+    fun datagram(data: ByteArray) {}
 
-    /** Last call, unless {@link MuxStream#reset} was called */
-    default void closed(int code) {
-    }
+    /** Last call, unless [MuxStream.reset] was called */
+    fun closed(code: Int) {}
 }

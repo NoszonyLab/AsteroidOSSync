@@ -16,18 +16,20 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-package org.asteroidos.sync.internet;
+package org.asteroidos.sync.internet
 
-import java.io.Closeable;
-import java.io.IOException;
+import java.io.Closeable
+import java.io.IOException
 
 /** The channel to the watch. close() ends the other two, from any thread. */
-public interface Transport extends Closeable {
+interface Transport : Closeable {
     /** Bytes, -1 at the end */
-    int read(byte[] buf) throws IOException;
+    @Throws(IOException::class)
+    fun read(buf: ByteArray): Int
 
-    void write(byte[] data) throws IOException;
+    @Throws(IOException::class)
+    fun write(data: ByteArray)
 
     /** Largest packet to write at once */
-    int mtu();
+    fun mtu(): Int
 }

@@ -16,13 +16,9 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-package org.asteroidos.sync.internet;
+package org.asteroidos.sync.internet
 
-import java.io.IOException;
+import java.io.IOException
 
 /** The connection to the watch has to be closed */
-public class ProtocolException extends IOException {
-    ProtocolException(String message) {
-        super(message);
-    }
-}
+class ProtocolException internal constructor(message: String) : IOException(message)

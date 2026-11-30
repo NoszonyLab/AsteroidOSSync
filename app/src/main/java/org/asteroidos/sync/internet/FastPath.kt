@@ -16,25 +16,25 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-package org.asteroidos.sync.internet;
+package org.asteroidos.sync.internet
 
 /** Where the watch can reach the phone with a second, faster connection */
-public interface FastPath {
-    interface Listener {
+interface FastPath {
+    fun interface Listener {
         /** From any thread. What was accepted can be somebody else. */
-        void onAccepted(Transport transport);
+        fun onAccepted(transport: Transport)
     }
 
     /** Switched off by the user, or not possible here */
-    boolean isAllowed();
+    val isAllowed: Boolean
 
-    boolean isPowerSaving();
+    val isPowerSaving: Boolean
 
-    /** Waits for connections until {@link #close}; false if that is not possible. It can be reached from then on. */
-    boolean open(Listener listener);
+    /** Waits for connections until [close]; false if that is not possible. It can be reached from then on. */
+    fun open(listener: Listener): Boolean
 
     /** The RFCOMM channel it can be reached on, so that the watch need not look it up; 0 if not known */
-    int channel();
+    fun channel(): Int
 
-    void close();
+    fun close()
 }

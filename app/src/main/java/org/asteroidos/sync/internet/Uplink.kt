@@ -16,24 +16,24 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-package org.asteroidos.sync.internet;
+package org.asteroidos.sync.internet
 
 /** The phone's network, and what its owner allows */
-public interface Uplink {
-    interface Answer {
+interface Uplink {
+    fun interface Answer {
         /** null for none */
-        void onAnswer(byte[] answer);
+        fun onAnswer(answer: ByteArray?)
     }
 
-    boolean isOnline();
+    val isOnline: Boolean
 
-    boolean isMetered();
+    val isMetered: Boolean
 
     /** Bytes that may still go over a metered network */
-    long remaining();
+    fun remaining(): Long
 
-    void used(int bytes, boolean metered);
+    fun used(bytes: Int, metered: Boolean)
 
     /** The answer may come from any thread */
-    void resolve(byte[] query, Answer answer);
+    fun resolve(query: ByteArray, answer: Answer)
 }
