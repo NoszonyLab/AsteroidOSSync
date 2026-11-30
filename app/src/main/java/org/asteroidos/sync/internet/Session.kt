@@ -16,272 +16,247 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-package org.asteroidos.sync.internet;
+package org.asteroidos.sync.internet
 
-import static org.asteroidos.sync.internet.Protocol.*;
-
-import java.util.ArrayDeque;
-import java.util.Arrays;
-import java.util.List;
-import java.util.TreeMap;
+import java.util.ArrayDeque
+import java.util.TreeMap
+import kotlin.math.min
 
 /**
  * Numbered records over one byte pipe or, for a while, over a second and faster
  * one. Every record is delivered once and in order, whichever way it came.
  * Not thread-safe.
+ *
+ * @param mtu of the packets of the LE path
  */
-final class Session {
-    static final int PATH_LE = 0;
-    static final int PATH_FAST = 1;
-
-    interface Control {
+internal class Session(mtu: Int, features: Int, events: Mux.Events, private val listener: Control) {
+    fun interface Control {
         /** Data is what follows the type; the first byte is the number of the attempt */
-        void onControl(int path, int type, byte[] data) throws ProtocolException;
+        @Throws(ProtocolException::class)
+        fun onControl(path: Int, type: Int, data: ByteArray)
     }
 
-    private static final int MAX_UNACKED = 65536;
-    private static final int ACK_AFTER = 16384;
-
-    private enum Fast {OFF, ON, RESUMING}
+    private enum class Fast { OFF, ON, RESUMING }
 
     /** A record that was sent on the fast path and is not confirmed yet */
-    private static final class Sent {
-        final int seq;
-        final byte[] data;
-
-        Sent(int seq, byte[] data) {
-            this.seq = seq;
-            this.data = data;
-        }
-    }
+    private class Sent(val seq: Int, val data: ByteArray)
 
     /** What has come in on one path and is not a whole record yet */
-    private static final class Input {
-        final byte[] buf = new byte[RECORD_HEADER + RECORD_MAX];
-        int len;
+    private class Input {
+        val buf = ByteArray(RECORD_HEADER + RECORD_MAX)
+        var len = 0
     }
 
-    final Mux mux;
-    private final Control mControl;
-    private final byte[] mOut;
-    private final Input[] mIn = {new Input(), new Input()};
-    private final List<ArrayDeque<byte[]>> mControls = Arrays.asList(new ArrayDeque<>(), new ArrayDeque<>());
-    private int mTxSeq;
-    private int mRxSeq;
-    private Fast mFast = Fast.OFF;
-    private int mAttempt;
-    private final ArrayDeque<Sent> mUnacked = new ArrayDeque<>();
-    private int mUnackedBytes;
-    private boolean mResend;
-    private int mRxUnacked;
-    /** Came on the fast path ahead of what is still on its way on the other one; by distance, see {@link #ahead} */
-    private final TreeMap<Integer, byte[]> mStash = new TreeMap<>();
-    private int mStashBytes;
-    private int mDelivered;
-    private long mConfirmed;
-    int resent;
+    @JvmField val mux = Mux(min(mtu - RECORD_HEADER, RECORD_SEND), features, events)
+    private val out = ByteArray(RECORD_HEADER + min(mtu - RECORD_HEADER, RECORD_SEND))
+    private val inputs = arrayOf(Input(), Input())
+    private val controls = arrayOf(ArrayDeque<ByteArray>(), ArrayDeque<ByteArray>())
+    private var txSeq = 0
+    private var rxSeq = 0
+    private var fast = Fast.OFF
+    private val unackedRecords = ArrayDeque<Sent>()
+    private var resend = false
+    private var rxUnacked = 0
 
-    /** mtu: of the packets of the LE path */
-    Session(int mtu, int features, Mux.Events events, Control control) {
-        int max = Math.min(mtu - RECORD_HEADER, RECORD_SEND);
-        mOut = new byte[RECORD_HEADER + max];
-        mux = new Mux(max, features, events);
-        mControl = control;
-    }
+    /** Came on the fast path ahead of what is still on its way on the other one; by distance, see [record] */
+    private val stash = TreeMap<Int, ByteArray>()
+    private var stashBytes = 0
+    private var delivered = 0
 
-    boolean isFast() {
-        return mFast == Fast.ON;
-    }
-
-    boolean isResuming() {
-        return mFast == Fast.RESUMING;
-    }
+    @JvmField var resent = 0
 
     /** The number of the watch's attempt to get a fast path */
-    void setAttempt(int attempt) {
-        mAttempt = attempt;
-    }
+    @get:JvmName("attempt")
+    var attempt = 0
 
-    int attempt() {
-        return mAttempt;
-    }
+    /** Bytes sent on the fast path and not confirmed */
+    @get:JvmName("unacked")
+    var unacked = 0
+        private set
+
+    /** Bytes of the fast path that have been */
+    @get:JvmName("confirmed")
+    var confirmed = 0L
+        private set
+
+    val isFast: Boolean
+        get() = fast == Fast.ON
+
+    val isResuming: Boolean
+        get() = fast == Fast.RESUMING
 
     /** A new connection for the fast path: nothing of an older one is left */
-    void fastOpen() {
-        mIn[PATH_FAST].len = 0;
-        mControls.get(PATH_FAST).clear();
+    fun fastOpen() {
+        inputs[PATH_FAST].len = 0
+        controls[PATH_FAST].clear()
     }
 
-    void fastUp() {
-        mFast = Fast.ON;
-        mux.setWindow(WINDOW_FAST);
-        mRxUnacked = 0;
+    fun fastUp() {
+        fast = Fast.ON
+        mux.window = WINDOW_FAST
+        rxUnacked = 0
     }
 
     /** The fast path is gone, for whatever reason */
-    void fastDown() {
-        if (mFast != Fast.ON) return;
-        mFast = Fast.RESUMING;
-        mux.setWindow(WINDOW_SIZE);
-        fastOpen();
-        mStash.clear();
-        mStashBytes = 0;
-        control(PATH_LE, CONTROL_RESUME, (byte) mAttempt);
+    fun fastDown() {
+        if (fast != Fast.ON) return
+        fast = Fast.RESUMING
+        mux.window = WINDOW_SIZE
+        fastOpen()
+        stash.clear()
+        stashBytes = 0
+        control(PATH_LE, CONTROL_RESUME, attempt.toByte())
     }
 
-    void control(int path, int type, byte... data) {
-        byte[] r = new byte[RECORD_HEADER + 1 + data.length];
-        put16(r, 0, RECORD_CONTROL | (1 + data.length));
-        put16(r, 2, mRxSeq);
-        r[RECORD_HEADER] = (byte) type;
-        System.arraycopy(data, 0, r, RECORD_HEADER + 1, data.length);
-        mControls.get(path).add(r);
+    fun control(path: Int, type: Int, vararg data: Byte) {
+        val r = ByteArray(RECORD_HEADER + 1 + data.size)
+        r.put16(0, RECORD_CONTROL or (1 + data.size))
+        r.put16(2, rxSeq)
+        r[RECORD_HEADER] = type.toByte()
+        System.arraycopy(data, 0, r, RECORD_HEADER + 1, data.size)
+        controls[path].add(r)
     }
 
-    private static int distance(int seq, int from) {
-        return (short) (seq - from);
-    }
-
-    private void acked(int next) {
-        while (!mUnacked.isEmpty() && distance(mUnacked.getFirst().seq, next) < 0) {
-            int n = mUnacked.removeFirst().data.length;
-            mUnackedBytes -= n;
-            mConfirmed += n;
+    private fun acked(next: Int) {
+        while (!unackedRecords.isEmpty() && distance(unackedRecords.first.seq, next) < 0) {
+            val n = unackedRecords.removeFirst().data.size
+            unacked -= n
+            confirmed += n
         }
     }
 
-    private void resume(int next) {
-        fastDown();
-        if (mFast == Fast.OFF) {
+    private fun resume(next: Int) {
+        fastDown()
+        if (fast == Fast.OFF) {
             // it never was one here, the watch wants to be sure
-            control(PATH_LE, CONTROL_RESUME, (byte) mAttempt);
-            return;
+            control(PATH_LE, CONTROL_RESUME, attempt.toByte())
+            return
         }
-        acked(next);
-        resent += mUnacked.size();
-        mResend = true;
-        mFast = Fast.OFF;
+        acked(next)
+        resent += unackedRecords.size
+        resend = true
+        fast = Fast.OFF
     }
 
-    private void controlRecord(int path, byte[] p, int len, int next) throws ProtocolException {
-        int type = p[RECORD_HEADER] & 255;
+    private fun controlRecord(path: Int, p: ByteArray, len: Int, next: Int) {
+        val type = p[RECORD_HEADER].toInt() and 255
         // Anybody may have connected there, only the watch can greet
-        if (path == PATH_FAST && mFast != Fast.ON && type != CONTROL_HELLO)
-            throw new ProtocolException("no greeting");
-        if (((mTxSeq - next) & 0xffff) > 0x4000) throw new ProtocolException("bad confirmation");
+        if (path == PATH_FAST && fast != Fast.ON && type != CONTROL_HELLO) throw ProtocolException("no greeting")
+        if (((txSeq - next) and 0xffff) > 0x4000) throw ProtocolException("bad confirmation")
         if (type == CONTROL_ACK) {
-            acked(next);
-            return;
+            acked(next)
+            return
         }
-        if (len < 2) throw new ProtocolException("bad control");
-        byte[] data = Arrays.copyOfRange(p, RECORD_HEADER + 1, RECORD_HEADER + len);
-        if (type == CONTROL_RESUME && (data[0] & 255) != mAttempt) return;
-        mControl.onControl(path, type, data);
-        if (type == CONTROL_RESUME) resume(next);
+        if (len < 2) throw ProtocolException("bad control")
+        val data = p.copyOfRange(RECORD_HEADER + 1, RECORD_HEADER + len)
+        if (type == CONTROL_RESUME && (data[0].toInt() and 255) != attempt) return
+        listener.onControl(path, type, data)
+        if (type == CONTROL_RESUME) resume(next)
     }
 
-    private void deliver(byte[] p, int off, int len) throws ProtocolException {
-        mRxSeq = (mRxSeq + 1) & 0xffff;
-        mDelivered++;
-        mux.input(p, off, len);
+    private fun deliver(p: ByteArray, off: Int, len: Int) {
+        rxSeq = (rxSeq + 1) and 0xffff
+        delivered++
+        mux.input(p, off, len)
     }
 
     /** Confirms what came on the fast path, if there is anything */
-    void confirm() {
-        if (mRxUnacked == 0 || mFast != Fast.ON) return;
-        mRxUnacked = 0;
-        control(PATH_FAST, CONTROL_ACK);
+    fun confirm() {
+        if (rxUnacked == 0 || fast != Fast.ON) return
+        rxUnacked = 0
+        control(PATH_FAST, CONTROL_ACK)
     }
 
-    /** Bytes sent on the fast path and not confirmed */
-    int unacked() {
-        return mUnackedBytes;
-    }
-
-    /** Bytes of the fast path that have been */
-    long confirmed() {
-        return mConfirmed;
-    }
-
-    private void record(int path, byte[] p, int len, int seq) throws ProtocolException {
-        int ahead = distance(seq, mRxSeq);
-        if (path == PATH_FAST && mFast != Fast.ON) throw new ProtocolException("data on a path that is not open");
-        if (ahead < 0 && mAttempt != 0) return; // sent again although it had come
-        if (ahead < 0 || (ahead > 0 && path == PATH_LE)) throw new ProtocolException("record lost");
+    private fun record(path: Int, p: ByteArray, len: Int, seq: Int) {
+        val ahead = distance(seq, rxSeq)
+        if (path == PATH_FAST && fast != Fast.ON) throw ProtocolException("data on a path that is not open")
+        if (ahead < 0 && attempt != 0) return // sent again although it had come
+        if (ahead < 0 || (ahead > 0 && path == PATH_LE)) throw ProtocolException("record lost")
         if (ahead > 0) {
             // by the number of records from the first one on, which does not come round
-            int key = mDelivered + ahead;
-            if (mStashBytes + len > 2 * MAX_UNACKED) throw new ProtocolException("too much ahead");
-            if (mStash.put(key, Arrays.copyOfRange(p, RECORD_HEADER, RECORD_HEADER + len)) == null) mStashBytes += len;
-            return;
+            val key = delivered + ahead
+            if (stashBytes + len > 2 * MAX_UNACKED) throw ProtocolException("too much ahead")
+            if (stash.put(key, p.copyOfRange(RECORD_HEADER, RECORD_HEADER + len)) == null) stashBytes += len
+            return
         }
         // counted when it is delivered: only then a confirmation says something
-        if (path == PATH_FAST) mRxUnacked += RECORD_HEADER + len;
-        deliver(p, RECORD_HEADER, len);
-        while (!mStash.isEmpty() && mStash.firstKey() == mDelivered) {
-            byte[] r = mStash.pollFirstEntry().getValue();
-            mStashBytes -= r.length;
-            mRxUnacked += RECORD_HEADER + r.length;
-            deliver(r, 0, r.length);
+        if (path == PATH_FAST) rxUnacked += RECORD_HEADER + len
+        deliver(p, RECORD_HEADER, len)
+        while (!stash.isEmpty() && stash.firstKey() == delivered) {
+            val r = stash.pollFirstEntry()!!.value
+            stashBytes -= r.size
+            rxUnacked += RECORD_HEADER + r.size
+            deliver(r, 0, r.size)
         }
-        if (mRxUnacked >= ACK_AFTER) confirm();
+        if (rxUnacked >= ACK_AFTER) confirm()
     }
 
-    void input(int path, byte[] data, int len) throws ProtocolException {
-        Input in = mIn[path];
-        int at = 0;
+    @Throws(ProtocolException::class)
+    fun input(path: Int, data: ByteArray, len: Int) {
+        val input = inputs[path]
+        var at = 0
         while (at < len) {
-            int want = RECORD_HEADER, size = 0, seq = 0;
-            if (in.len >= RECORD_HEADER) {
-                size = get16(in.buf, 0);
-                seq = get16(in.buf, 2);
-                int n = size & ~RECORD_CONTROL;
-                if (n == 0 || n > RECORD_MAX) throw new ProtocolException("bad record length");
-                want += n;
+            var want = RECORD_HEADER
+            var size = 0
+            var seq = 0
+            if (input.len >= RECORD_HEADER) {
+                size = input.buf.get16(0)
+                seq = input.buf.get16(2)
+                val n = size and RECORD_CONTROL.inv()
+                if (n == 0 || n > RECORD_MAX) throw ProtocolException("bad record length")
+                want += n
             }
-            int n = Math.min(want - in.len, len - at);
-            System.arraycopy(data, at, in.buf, in.len, n);
-            in.len += n;
-            at += n;
-            if (want == RECORD_HEADER || in.len < want) continue;
-            in.len = 0;
-            if ((size & RECORD_CONTROL) != 0) controlRecord(path, in.buf, want - RECORD_HEADER, seq);
-            else record(path, in.buf, want - RECORD_HEADER, seq);
+            val n = min(want - input.len, len - at)
+            System.arraycopy(data, at, input.buf, input.len, n)
+            input.len += n
+            at += n
+            if (want == RECORD_HEADER || input.len < want) continue
+            input.len = 0
+            if ((size and RECORD_CONTROL) != 0) controlRecord(path, input.buf, want - RECORD_HEADER, seq)
+            else record(path, input.buf, want - RECORD_HEADER, seq)
         }
     }
 
-    private boolean sendsOn(int path) {
-        return mFast != Fast.RESUMING && path == (mFast == Fast.ON ? PATH_FAST : PATH_LE)
-                && (path == PATH_LE || mUnackedBytes < MAX_UNACKED);
-    }
+    private fun sendsOn(path: Int): Boolean =
+        fast != Fast.RESUMING && path == (if (fast == Fast.ON) PATH_FAST else PATH_LE) &&
+                (path == PATH_LE || unacked < MAX_UNACKED)
 
-    boolean isPending(int path) {
-        return !mControls.get(path).isEmpty() || (path == PATH_LE && mResend && !mUnacked.isEmpty())
-                || (sendsOn(path) && mux.isPending());
-    }
+    fun isPending(path: Int): Boolean =
+        !controls[path].isEmpty() || (path == PATH_LE && resend && !unackedRecords.isEmpty()) ||
+                (sendsOn(path) && mux.isPending)
 
     /** The next record for a path, or null */
-    byte[] output(int path) throws ProtocolException {
-        if (!mControls.get(path).isEmpty()) return mControls.get(path).removeFirst();
-        if (path == PATH_LE && mResend) {
-            if (!mUnacked.isEmpty()) {
-                Sent s = mUnacked.removeFirst();
-                mUnackedBytes -= s.data.length;
-                return s.data;
+    @Throws(ProtocolException::class)
+    fun output(path: Int): ByteArray? {
+        if (!controls[path].isEmpty()) return controls[path].removeFirst()
+        if (path == PATH_LE && resend) {
+            if (!unackedRecords.isEmpty()) {
+                val s = unackedRecords.removeFirst()
+                unacked -= s.data.size
+                return s.data
             }
-            mResend = false;
+            resend = false
         }
-        if (!sendsOn(path)) return null;
-        int n = mux.fill(mOut, RECORD_HEADER);
-        if (n == RECORD_HEADER) return null;
-        put16(mOut, 0, n - RECORD_HEADER);
-        put16(mOut, 2, mTxSeq);
-        byte[] r = Arrays.copyOf(mOut, n);
+        if (!sendsOn(path)) return null
+        val n = mux.fill(out, RECORD_HEADER)
+        if (n == RECORD_HEADER) return null
+        out.put16(0, n - RECORD_HEADER)
+        out.put16(2, txSeq)
+        val r = out.copyOf(n)
         if (path == PATH_FAST) {
-            mUnacked.add(new Sent(mTxSeq, r));
-            mUnackedBytes += n;
+            unackedRecords.add(Sent(txSeq, r))
+            unacked += n
         }
-        mTxSeq = (mTxSeq + 1) & 0xffff;
-        return r;
+        txSeq = (txSeq + 1) and 0xffff
+        return r
+    }
+
+    companion object {
+        const val PATH_LE = 0
+        const val PATH_FAST = 1
+        private const val MAX_UNACKED = 65536
+        private const val ACK_AFTER = 16384
+
+        private fun distance(seq: Int, from: Int): Int = (seq - from).toShort().toInt()
     }
 }
