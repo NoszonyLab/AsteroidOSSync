@@ -20,6 +20,7 @@ package org.asteroidos.sync.watchmanager.ui
 import android.graphics.Bitmap
 import androidx.compose.foundation.clickable
 import androidx.compose.material3.Text
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -46,6 +47,8 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.dp
 import org.asteroidos.sync.R
+import org.asteroidos.sync.ui.Move
+import org.asteroidos.sync.ui.ScreenHost
 import org.asteroidos.sync.ui.SyncTheme
 import org.asteroidos.sync.watchmanager.android.WatchManager
 import org.asteroidos.sync.watchmanager.model.PackageState
@@ -252,14 +255,20 @@ class FieldsTest {
         compose.onNodeWithText("ride1").assertIsDisplayed()
     }
 
+    private enum class Where { CONTENT, CROP }
+
     @Test
     fun croppingComesBackToWhereItBegan() {
         val manager = WatchManager.of(RuntimeEnvironment.getApplication())
         compose.setContent {
+            val picture by manager.picture.collectAsState()
             SyncTheme(dynamic = false) {
-                WithCrop {
-                    var place by rememberSaveable { mutableStateOf("start") }
-                    Text(place, Modifier.clickable { place = "wallpapers" })
+                ScreenHost(if (picture == null) Where.CONTENT else Where.CROP, { _, _ -> Move.UP }) {
+                    if (it == Where.CROP) CropPage()
+                    else {
+                        var place by rememberSaveable { mutableStateOf("start") }
+                        Text(place, Modifier.clickable { place = "wallpapers" })
+                    }
                 }
             }
         }

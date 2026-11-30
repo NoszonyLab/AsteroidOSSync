@@ -55,6 +55,7 @@ import org.asteroidos.sync.ui.Page
 import org.asteroidos.sync.ui.RoundButton
 import org.asteroidos.sync.ui.Segments
 import org.asteroidos.sync.ui.SyncIcons
+import org.asteroidos.sync.ui.entryMotion
 import org.asteroidos.sync.ui.hero
 import org.asteroidos.sync.ui.onHero
 import org.asteroidos.sync.ui.rememberPlace
@@ -114,10 +115,10 @@ fun SettingsScreen(schema: Schema?, bottomSpace: Dp, onPage: (String) -> Unit) =
         contentPadding = PaddingValues(16.dp, 24.dp, 16.dp, bottomSpace),
     ) {
         item("title") { Title(stringResource(R.string.wm_settings)) }
-        if (schema == null) item("loading") { Note(stringResource(R.string.wm_loading)) }
+        if (schema == null) item("loading") { Box(entryMotion().padding(top = 16.dp)) { Note(stringResource(R.string.wm_loading)) } }
         shown.forEachIndexed { group, pages ->
             itemsIndexed(pages, { _, page -> "page/" + page.id }) { index, page ->
-                Box(Modifier.padding(top = if (index == 0) 16.dp else ListItemDefaults.SegmentedGap)) {
+                Box(entryMotion().padding(top = if (index == 0) 16.dp else ListItemDefaults.SegmentedGap)) {
                     LinkRow(index, pages.size, page.title, { onPage(page.id) }) { PageBadge(group, page) }
                 }
             }

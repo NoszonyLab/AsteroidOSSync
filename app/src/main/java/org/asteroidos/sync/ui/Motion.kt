@@ -75,14 +75,8 @@ fun <T> whileActive(value: T): T {
     return kept[0] as T
 }
 
-/** The last value that was there */
-@Composable
-fun <T : Any> rememberLast(value: T?): T? {
-    val kept = remember { arrayOfNulls<Any?>(1) }
-    if (value != null) kept[0] = value
-    @Suppress("UNCHECKED_CAST")
-    return kept[0] as T?
-}
+/** From here on a transition only rings out */
+private const val SETTLED = 0.6f
 
 /** A part of the width, for both of the screens */
 private const val SLIDE = 5
@@ -128,6 +122,7 @@ fun <S : Enum<S>> ScreenHost(
     val seeking = seekingFrom == target
     val currentTarget by rememberUpdatedState(target)
     val currentBack by rememberUpdatedState(back)
+    val currentActive by rememberUpdatedState(parentActive)
     val currentOnBack by rememberUpdatedState(onBack)
     val currentKeep by rememberUpdatedState(keep)
 
@@ -141,15 +136,24 @@ fun <S : Enum<S>> ScreenHost(
         val from = currentTarget
         val to = currentBack
         val animated = (currentCoroutineContext()[MotionDurationScale]?.scaleFactor ?: 1f) > 0f
+        // Decided once, so that nothing jumps to a finger that was not followed before
+        var led: Boolean? = null
         try {
-            events.collect {
-                if (animated && to != null && currentTarget == from) {
-                    seekingFrom = from
-                    state.seekTo(it.progress.coerceIn(0f, 1f), to)
+            events.collect { event ->
+                if (!animated || to == null || currentTarget != from) return@collect
+                if (led == null) {
+                    val coming = state.targetState == from && state.currentState != from
+                    led = if (coming) state.fraction >= SETTLED else state.targetState == from || state.targetState == to
+                    if (led == true) {
+                        seekingFrom = from
+                        // What is left of its way cannot be seen
+                        if (coming) state.snapTo(from)
+                    }
                 }
+                if (led == true) state.seekTo(event.progress.coerceIn(0f, 1f), to)
             }
             // What the gesture was about can be gone
-            if (currentTarget == from) currentOnBack()
+            if (currentTarget == from && currentActive) currentOnBack()
         } finally {
             seekingFrom = null
         }
@@ -174,11 +178,19 @@ fun <S : Enum<S>> ScreenHost(
         }
     }
 
+    // Under the finger the screen that may stay lies above, and takes the taps if it does
+    val layers = remember { HashMap<S, Float>() }
     transition.AnimatedContent(
         modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surfaceContainer),
-        transitionSpec = { transform(move(initialState, targetState), if (seekingFrom != null) finger else own) }
+        transitionSpec = {
+            val led = seekingFrom != null
+            transform(move(initialState, targetState), if (led) finger else own).also {
+                it.targetContentZIndex = (layers[initialState] ?: 0f) - (if (led) 1f else 0f)
+                layers[targetState] = it.targetContentZIndex
+            }
+        }
     ) { screen ->
         val active = parentActive && screen == target
         CompositionLocalProvider(LocalScreenActive provides active) {

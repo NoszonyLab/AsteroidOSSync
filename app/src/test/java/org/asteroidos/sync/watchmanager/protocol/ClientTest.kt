@@ -134,6 +134,13 @@ class ClientTest {
     }
 
     @Test
+    fun aPageTwiceIsOne() {
+        val page = mapOf("id" to "x", "fields" to listOf(mapOf("key" to "a", "type" to "bool", "value" to true)))
+        val again = mapOf("id" to "x", "fields" to listOf(mapOf("key" to "b", "type" to "bool", "value" to true)))
+        assertEquals(listOf("x"), Schema.of(mapOf("pages" to listOf(page, again))).pages.map { it.id })
+    }
+
+    @Test
     fun aSliderSendsOnlyTheLastValue() = runTest {
         with(settings()) {
             watch.latencyMs = 500

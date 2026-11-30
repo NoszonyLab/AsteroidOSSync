@@ -23,12 +23,14 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
+import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.os.Messenger
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
@@ -102,6 +104,12 @@ class MainPlacesTest {
         connections = WatchManager.of(app).services(device)
         connections.forEach { it.sync() }
         activity = Robolectric.buildActivity(MainActivity::class.java).setup()
+        settle()
+    }
+
+    /** The messages of the service too */
+    private fun settle() {
+        shadowOf(Looper.getMainLooper()).idle()
         compose.waitForIdle()
     }
 
@@ -137,7 +145,7 @@ class MainPlacesTest {
         val before = place(text)
         assertTrue("$before", before.height > 0)
         leave()
-        compose.waitForIdle()
+        settle()
         assertEquals(before, place(text))
     }
 
@@ -157,7 +165,7 @@ class MainPlacesTest {
         staysWhere(entry) {
             compose.onNodeWithText(entry).performClick()
             activity.recreate()
-            compose.waitForIdle()
+            settle()
             arrow()
         }
         staysWhere(entry) {
@@ -237,9 +245,70 @@ class MainPlacesTest {
         staysWhere("Time zone") {
             connections.forEach { it.unsync() }
             status(ConnectionState.STATUS_DISCONNECTED)
-            compose.waitForIdle()
+            settle()
             status(ConnectionState.STATUS_CONNECTED)
             connections.forEach { it.sync() }
         }
+    }
+
+    private fun frames(count: Int) = repeat(count) {
+        shadowOf(Looper.getMainLooper()).idle()
+        compose.mainClock.advanceTimeByFrame()
+    }
+
+    @Test
+    fun aConnectionLostDuringATransition() {
+        compose.mainClock.autoAdvance = false
+        tab(R.string.action_settings)
+        frames(5)
+        status(ConnectionState.STATUS_DISCONNECTED)
+        frames(5)
+        status(ConnectionState.STATUS_CONNECTED)
+        frames(5)
+        status(ConnectionState.STATUS_DISCONNECTED)
+        frames(200)
+        compose.onNodeWithText(app.getString(R.string.disconnected)).assertExists()
+        compose.onAllNodes(hasText("Time zone")).assertCountEquals(0)
+        status(ConnectionState.STATUS_CONNECTED)
+        frames(200)
+        // Where one was
+        compose.onNodeWithText("Display").assertExists()
+    }
+
+    @Test
+    fun aChosenPictureOutlivesTheConnection() {
+        WatchManager.of(app).picture.value = Bitmap.createBitmap(20, 20, Bitmap.Config.ARGB_8888)
+        settle()
+        val title = app.getString(R.string.wm_crop_title)
+        compose.onNodeWithText(title).assertExists()
+        status(ConnectionState.STATUS_DISCONNECTED)
+        settle()
+        compose.onNodeWithText(title).assertExists()
+        status(ConnectionState.STATUS_CONNECTED)
+        settle()
+        compose.onNodeWithText(title).assertExists()
+        key()
+        settle()
+        compose.onAllNodes(hasText(title)).assertCountEquals(0)
+        compose.onNodeWithText(app.getString(R.string.disconnect)).assertExists()
+    }
+
+    @Test
+    fun twoTapsAreOneStep() {
+        compose.onNodeWithText(app.getString(R.string.synchronize_time)).performScrollTo()
+        compose.mainClock.autoAdvance = false
+        val where = compose.onNodeWithText(app.getString(R.string.notifications_settings)).fetchSemanticsNode().boundsInRoot.center
+        repeat(3) {
+            compose.onRoot().performTouchInput {
+                down(where)
+                up()
+            }
+            frames(3)
+        }
+        frames(200)
+        compose.onNodeWithContentDescription(app.getString(R.string.back)).assertExists()
+        key()
+        frames(200)
+        compose.onNodeWithText(app.getString(R.string.notifications_settings)).assertExists()
     }
 }

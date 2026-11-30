@@ -18,6 +18,7 @@
 
 package org.asteroidos.sync.watchmanager.ui
 
+import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
@@ -26,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -105,6 +107,38 @@ class PlacesTest {
             compose.waitForIdle()
             compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         }
+    }
+
+    @Test
+    fun afterTheGesture() {
+        settings()
+        staysWhere("Time zone") {
+            compose.onNodeWithText("Time zone").performClick()
+            compose.waitForIdle()
+            for (step in listOf(0f, 0.4f, 0.9f)) {
+                compose.runOnUiThread {
+                    val event = BackEventCompat(1f, 1f, step, BackEventCompat.EDGE_LEFT)
+                    compose.activity.onBackPressedDispatcher.run { if (step == 0f) dispatchOnBackStarted(event) else dispatchOnBackProgressed(event) }
+                }
+                compose.waitForIdle()
+            }
+            compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        }
+    }
+
+    /** One page is still leaving when the next is opened */
+    @Test
+    fun theNextPageBeginsAtItsBeginning() {
+        settings()
+        open("Display")
+        compose.onNodeWithText("Tap to wake", substring = true).performScrollTo()
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        repeat(6) { compose.mainClock.advanceTimeByFrame() }
+        compose.onNodeWithText("Quick panel").performClick()
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithText("Fixed row").assertIsDisplayed()
+        assertTrue(place("Quick panel").top > 0)
     }
 
     @Test

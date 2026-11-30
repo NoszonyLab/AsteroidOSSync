@@ -67,8 +67,8 @@ fun ScanScreen(
     scanning: Boolean,
     onScan: () -> Unit,
     onStop: () -> Unit,
-    key: (Int) -> Any = { it },
-    onSelect: (Int) -> Unit
+    onSelect: (Int) -> Unit,
+    key: (Int) -> Any = { it }
 ) {
     val colors = MaterialTheme.colorScheme
     val scheme = MaterialTheme.motionScheme

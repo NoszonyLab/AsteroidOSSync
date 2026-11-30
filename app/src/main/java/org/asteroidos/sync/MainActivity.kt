@@ -52,6 +52,7 @@ import org.asteroidos.sync.ui.NotificationsScreen
 import org.asteroidos.sync.ui.ScanScreen
 import org.asteroidos.sync.ui.ScreenHost
 import org.asteroidos.sync.ui.SyncTheme
+import org.asteroidos.sync.ui.TabBarSpace
 import org.asteroidos.sync.ui.TabbedPage
 import org.asteroidos.sync.ui.WatchTab
 import org.asteroidos.sync.ui.WeatherScreen
@@ -113,9 +114,8 @@ class MainActivity : ComponentActivity() {
             picture != null -> Screen.CROP
             else -> Screen.WATCH
         }
-        val leave = {
-            if (chosen != null) chosen = null else manager.picture.value = null
-        }
+        val leave = { chosen = null }
+        val leaveCrop = { manager.picture.value = null }
         ScreenHost(
             screen,
             { from, to -> if (Screen.CROP in listOf(from, to)) (if (to == Screen.CROP) Move.UP else Move.DOWN) else if (to > from) Move.FORWARD else Move.BACK },
@@ -124,7 +124,7 @@ class MainActivity : ComponentActivity() {
                 Screen.CROP -> Screen.WATCH
                 else -> null
             },
-            onBack = leave,
+            onBack = if (screen == Screen.CROP) leaveCrop else leave,
             // Another watch begins at the beginning
             keep = { it == Screen.WATCH && model.hasDevice }
         ) {
@@ -133,8 +133,8 @@ class MainActivity : ComponentActivity() {
                     val found = whileActive(model.found.toList())
                     ScanScreen(
                         found.map { watch -> watch.name }, whileActive(model.scanning), ::scan, model::stopScan,
-                        { index -> found[index].device.address }
-                    ) { index -> model.select(found[index]) }
+                        { index -> model.select(found[index]) }
+                    ) { index -> found[index].device.address }
                 }
                 Screen.WATCH -> Watch(pickers) { next -> chosen = next }
                 Screen.NOTIFICATIONS -> NotificationsScreen(leave)
@@ -175,11 +175,10 @@ class MainActivity : ComponentActivity() {
                         ),
                         bottomSpace
                     )
-                    WatchTab.FACES -> FacesTab(bottomSpace)
-                    WatchTab.APPS -> AppsTab(bottomSpace, pickers.choosePackage)
-                    WatchTab.SETTINGS -> SettingsTab(bottomSpace, pickers.choosePicture) {
-                        if (WatchTab.FACES in tabs) chosen = WatchTab.FACES
-                    }
+                    // Only there with the bar; with less space for a moment a list would lose its place
+                    WatchTab.FACES -> FacesTab(TabBarSpace)
+                    WatchTab.APPS -> AppsTab(TabBarSpace, pickers.choosePackage)
+                    WatchTab.SETTINGS -> SettingsTab(TabBarSpace, pickers.choosePicture)
                 }
             }
         }

@@ -18,6 +18,7 @@
 package org.asteroidos.sync.watchmanager.ui
 
 import android.text.format.Formatter
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -52,13 +53,12 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,8 +76,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.asteroidos.sync.R
 import org.asteroidos.sync.ui.BigButton
+import org.asteroidos.sync.ui.Fade
 import org.asteroidos.sync.ui.Page
 import org.asteroidos.sync.ui.cookieShape
+import org.asteroidos.sync.ui.entryMotion
 import org.asteroidos.sync.ui.hero
 import org.asteroidos.sync.ui.onHero
 import org.asteroidos.sync.ui.rememberPlace
@@ -121,34 +123,35 @@ fun AppsScreen(packages: List<WatchPackage>?, state: PackageState, actions: Apps
                     )
                 }
             }
-            if (packages == null || packages.isEmpty()) item {
-                Note(stringResource(if (packages == null) R.string.wm_loading else R.string.wm_no_packages))
+            if (packages == null || packages.isEmpty()) item("note") {
+                Box(entryMotion()) { Note(stringResource(if (packages == null) R.string.wm_loading else R.string.wm_no_packages)) }
             }
             itemsIndexed(packages.orEmpty(), { _, entry -> entry.name }) { index, entry ->
-                PackageRow(entry, index, packages.orEmpty().size) { asked = entry.name }
+                PackageRow(entryMotion(), entry, index, packages.orEmpty().size) { asked = entry.name }
             }
         }
     }
     // Something else is shown now; it does not come back after that
     LaunchedEffect(state != PackageState.Idle) { if (state != PackageState.Idle) asked = null }
     val entry = packages?.find { it.name == asked }
-    if (state == PackageState.Idle && entry == null) return
+    val content = if (state != PackageState.Idle) SheetState(state, null) else entry?.let { SheetState(state, it) }
     val close: (() -> Unit)? = when (state) {
         is PackageState.Sending, is PackageState.Working -> null
         PackageState.Idle -> ({ asked = null })
         else -> actions.dismiss
     }
-    // One that was swiped away does not come up again, also when there is something new to show
-    var closed by remember { mutableIntStateOf(0) }
-    key(closed) {
-        Sheet(close?.let { { closed++; it() } }) {
-            if (state != PackageState.Idle) StateContent(state, actions)
-            else if (entry != null) RemoveContent(entry, { asked = null }) {
-                asked = null
-                actions.remove(entry.name)
-            }
+    Sheet(content, close) { shown ->
+        if (shown.entry == null) StateContent(shown.state, actions)
+        else RemoveContent(shown.entry, { asked = null }) {
+            asked = null
+            actions.remove(shown.entry.name)
         }
     }
+}
+
+private class SheetState(val state: PackageState, val entry: WatchPackage?) {
+    /** The same for what only changes a little */
+    val kind: Any get() = entry?.name ?: (state as? PackageState.Finished)?.result?.id ?: state::class
 }
 
 @Composable
@@ -163,10 +166,10 @@ private fun ChooseCard(onClick: () -> Unit) {
 }
 
 @Composable
-private fun PackageRow(entry: WatchPackage, index: Int, count: Int, onClick: () -> Unit) {
+private fun PackageRow(modifier: Modifier, entry: WatchPackage, index: Int, count: Int, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val shapes = listOf(RoundedCornerShape(22.dp), RoundedCornerShape(14.dp), RoundedCornerShape(22.dp, 22.dp, 22.dp, 8.dp))
-    Surface(Modifier.fillMaxWidth(), rowShape(index, count), colors.surfaceBright) {
+    Surface(modifier.fillMaxWidth(), rowShape(index, count), colors.surfaceBright) {
         Row(
             Modifier
                 .clickable(role = Role.Button, onClick = onClick)
@@ -278,23 +281,42 @@ private fun stage(job: Job?): String? = when (job?.stage) {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun Progress(part: Float?) = if (part == null) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
-else LinearWavyProgressIndicator({ part.coerceIn(0f, 1f) }, Modifier.fillMaxWidth())
+private fun Progress(part: Float?) {
+    if (part == null) return LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+    val shown by animateFloatAsState(part, MaterialTheme.motionScheme.defaultSpatialSpec())
+    LinearWavyProgressIndicator({ shown.coerceIn(0f, 1f) }, Modifier.fillMaxWidth())
+}
 
-/** [onClose] is null while it cannot be closed */
+/** Goes away when there is no [content] any more; [onClose] is null while it cannot be closed */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Sheet(onClose: (() -> Unit)?, content: @Composable () -> Unit) {
-    val current by rememberUpdatedState(onClose)
+private fun Sheet(content: SheetState?, onClose: (() -> Unit)?, body: @Composable (SheetState) -> Unit) {
+    var shown by remember { mutableStateOf(content) }
+    if (content != null && content !== shown) shown = content
+    val current by rememberUpdatedState(content)
+    val close by rememberUpdatedState(onClose)
+    val sheet = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true, confirmValueChange = { it != SheetValue.Hidden || current == null || close != null },
+    )
+    LaunchedEffect(content == null) {
+        if (content != null) return@LaunchedEffect
+        if (shown != null) sheet.hide()
+        shown = null
+    }
+    val last = shown ?: return
     ModalBottomSheet(
-        { current?.invoke() },
-        sheetState = rememberModalBottomSheetState(
-            skipPartiallyExpanded = true, confirmValueChange = { it != SheetValue.Hidden || current != null },
-        ),
+        { close?.invoke() }, sheetState = sheet,
         shape = RoundedCornerShape(topStart = 44.dp, topEnd = 44.dp),
         containerColor = MaterialTheme.colorScheme.surfaceBright,
         dragHandle = null,
-    ) { content() }
+    ) {
+        Fade(last, Modifier.fillMaxWidth(), key = { it.kind }, alignment = Alignment.BottomCenter) { body(if (it.kind == last.kind) last else it) }
+        // One that was swiped away comes up again when there is more to show
+        LaunchedEffect(sheet.currentValue, content?.kind) {
+            repeat(2) { withFrameNanos {} }
+            if (current != null && sheet.targetValue == SheetValue.Hidden) sheet.show()
+        }
+    }
 }
 
 @Composable

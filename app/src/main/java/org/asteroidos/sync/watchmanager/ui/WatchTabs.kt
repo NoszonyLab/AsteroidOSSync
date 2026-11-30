@@ -19,10 +19,10 @@
 package org.asteroidos.sync.watchmanager.ui
 
 import android.net.Uri
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,10 +41,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,7 +59,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.asteroidos.sync.R
 import org.asteroidos.sync.ui.BigButton
+import org.asteroidos.sync.ui.Fade
+import org.asteroidos.sync.ui.Move
+import org.asteroidos.sync.ui.ScreenHost
 import org.asteroidos.sync.ui.rememberLast
+import org.asteroidos.sync.ui.whileActive
 import org.asteroidos.sync.watchmanager.android.Pictures
 import org.asteroidos.sync.watchmanager.android.WatchManager
 import org.asteroidos.sync.watchmanager.model.Crop
@@ -128,19 +132,15 @@ fun rememberPickers(): Pickers {
     }
 }
 
-/** Instead of [content] while a picture is cropped */
+/** The picture that is being cropped */
 @Composable
-fun WithCrop(content: @Composable () -> Unit) {
+fun CropPage() {
     val manager = manager()
-    val picture = manager.picture.collectAsState().value
-    // The way back is to where the picture was chosen
-    val holder = rememberSaveableStateHolder()
-    if (picture == null) return holder.SaveableStateProvider("content", content)
+    val picture = whileActive(manager.picture.collectAsState().value) ?: return
     val image = remember(picture) { picture.asImageBitmap() }
     val schema = manager.settings.schema.collectAsState()
     val field by remember { derivedStateOf { schema.value?.let { all -> all.field(Wallpapers.KEY)?.takeIf { all.canSet(it) } } } }
     var waiting by remember { mutableStateOf<Crop?>(null) }
-    BackHandler { manager.picture.value = null }
     val asked = field
     waiting?.let { crop -> if (asked != null) Question(asked, { waiting = null }) { manager.sendWallpaper(crop) } }
     CropScreen(image, manager.screenWidth.toFloat() / manager.screenHeight, field != null, { manager.picture.value = null }) { crop ->
@@ -151,7 +151,7 @@ fun WithCrop(content: @Composable () -> Unit) {
 @Composable
 fun FacesTab(bottomSpace: Dp) {
     val manager = manager()
-    val schema by manager.settings.schema.collectAsState()
+    val schema = whileActive(rememberLast(manager.settings.schema.collectAsState().value))
     val host = remember(manager) { ManagerHost(manager) {} }
     val faces by host.collect("faces")
     val field = schema?.field(FACE)
@@ -159,7 +159,7 @@ fun FacesTab(bottomSpace: Dp) {
     WithFailures(manager, bottomSpace) {
         PicturesScreen(
             stringResource(R.string.watch_faces), "faces", faces, field?.value as? String, host, bottomSpace, null,
-            field != null && schema?.canSet(field) == true, pick,
+            field != null && schema.canSet(field), pick,
         )
     }
 }
@@ -192,40 +192,75 @@ fun SettingsPages(
     val host = rememberHost(remember { { picking = it.key } })
     // Without a description for a moment, what there was stays
     val known = rememberLast(schema)
-    val page = known?.pages?.find { it.id == pageId }
-    // Nothing else is on these pages
-    val only = page?.fields?.singleOrNull()?.takeIf { it.key in pictures && it.type is Schema.FieldType.Item }
-    val field = only ?: picking?.let { known?.field(it) }
-    val holder = rememberSaveableStateHolder()
+    val place = known?.let { place(it, pageId, picking) } ?: Place(Step.LIST, null, null)
     val back = {
-        val left = if (field != null) "pictures" else "page"
-        if (field != null && only == null) picking = null else pageId = null
-        // The next one begins at its beginning
-        holder.removeState(left)
-    }
-    BackHandler(page != null) { back() }
-    LaunchedEffect(pageId) { if (pageId in moving) onRefresh() }
-    val type = field?.type as? Schema.FieldType.Item
-    when {
-        page == null -> holder.SaveableStateProvider("list") { SettingsScreen(known, bottomSpace) { pageId = it } }
-        field == null || type == null -> holder.SaveableStateProvider("page") { SettingsPageScreen(page, known, host, bottomSpace, back) }
-        else -> holder.SaveableStateProvider("pictures") {
-            val items by host.collect(type.list)
-            PicturesScreen(
-                if (only == null) field.title else page.title, type.list, items, field.value as? String, host, bottomSpace, back,
-                known.canSet(field), rememberPick(field, host), send.takeIf { field.key == Wallpapers.KEY && known.canSet(field) },
-            )
+        when (place.screen) {
+            Step.LIST -> {}
+            Step.PAGE -> pageId = null
+            Step.PICTURES -> if (place.direct) pageId = null else picking = null
         }
     }
+    LaunchedEffect(pageId) { if (pageId in moving) onRefresh() }
+    ScreenHost(
+        place.screen, { from, to -> if (to > from) Move.FORWARD else Move.BACK },
+        back = when (place.screen) {
+            Step.LIST -> null
+            Step.PAGE -> Step.LIST
+            Step.PICTURES -> if (place.direct) Step.LIST else Step.PAGE
+        },
+        onBack = back,
+        // The next page begins at its beginning
+        keep = { it <= place.screen && !(it == Step.PAGE && place.direct) }
+    ) { screen ->
+        // On its way out a page is still the one that it was
+        val shown = rememberLast(place.takeIf { it.screen == screen })
+        val page = shown?.page
+        val field = shown?.field
+        when {
+            screen == Step.LIST || known == null -> SettingsScreen(known, bottomSpace) { pageId = it }
+            // Drawn in by the back gesture
+            screen == Step.PAGE -> (page ?: place.page)?.let {
+                // Another page that comes while one is leaving is another
+                key(it.id) { SettingsPageScreen(it, known, host, bottomSpace, back) }
+            }
+            page != null && field != null -> key(page.id, field.key) {
+                val list = (field.type as Schema.FieldType.Item).list
+                val items by host.collect(list)
+                PicturesScreen(
+                    if (shown.direct) page.title else field.title, list, items, field.value as? String, host, bottomSpace, back,
+                    known.canSet(field), rememberPick(field, host), send.takeIf { field.key == Wallpapers.KEY && known.canSet(field) },
+                )
+            }
+        }
+    }
+}
+
+private enum class Step { LIST, PAGE, PICTURES }
+
+private class Place(val screen: Step, val page: Schema.Page?, val field: Schema.Field?, val direct: Boolean = false)
+
+private fun place(schema: Schema, pageId: String?, picking: String?): Place {
+    val page = schema.pages.find { it.id == pageId } ?: return Place(Step.LIST, null, null)
+    // Nothing else is on these pages
+    val only = page.fields.singleOrNull()?.takeIf { it.key in pictures && it.type is Schema.FieldType.Item }
+    if (only != null) return Place(Step.PICTURES, page, only, true)
+    val field = picking?.let { schema.field(it) }?.takeIf { it.type is Schema.FieldType.Item }
+    return if (field == null) Place(Step.PAGE, page, null) else Place(Step.PICTURES, page, field)
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun WallpaperSend(state: Wallpapers.State, onCancel: () -> Unit, onDismiss: () -> Unit, onChoose: () -> Unit) =
+    Fade(state, key = { it::class }) { WallpaperSendState(it, onCancel, onDismiss, onChoose) }
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun WallpaperSendState(state: Wallpapers.State, onCancel: () -> Unit, onDismiss: () -> Unit, onChoose: () -> Unit) =
     Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
         if (state is Wallpapers.State.Sending) {
             Text(stringResource(R.string.wm_sending), style = MaterialTheme.typography.bodyLarge)
-            LinearWavyProgressIndicator({ state.sent.toFloat() / state.size }, Modifier.fillMaxWidth())
+            val part by animateFloatAsState(state.sent.toFloat() / state.size, MaterialTheme.motionScheme.defaultSpatialSpec())
+            LinearWavyProgressIndicator({ part.coerceIn(0f, 1f) }, Modifier.fillMaxWidth())
             BigButton(onCancel, colors = ButtonDefaults.filledTonalButtonColors()) { Text(stringResource(R.string.cancel)) }
             return@Column
         }
@@ -240,7 +275,7 @@ fun WallpaperSend(state: Wallpapers.State, onCancel: () -> Unit, onDismiss: () -
 @Composable
 fun AppsTab(bottomSpace: Dp, onChoose: () -> Unit) {
     val manager = manager()
-    val packages = rememberLast(manager.packages.packages.collectAsState().value)
+    val packages = whileActive(rememberLast(manager.packages.packages.collectAsState().value))
     val state by manager.packages.state.collectAsState()
     val actions = remember(manager, onChoose) {
         AppsActions(onChoose, manager.packages::install, manager.packages::cancel, manager.packages::dismiss, manager.packages::remove)

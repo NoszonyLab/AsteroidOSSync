@@ -47,10 +47,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.asteroidos.sync.R
+import org.asteroidos.sync.ui.Fade
 import org.asteroidos.sync.ui.Page
 import org.asteroidos.sync.ui.RoundButton
 import org.asteroidos.sync.ui.SyncIcons
 import org.asteroidos.sync.ui.cookieShape
+import org.asteroidos.sync.ui.entryMotion
 import org.asteroidos.sync.ui.hero
 import org.asteroidos.sync.ui.onHero
 import org.asteroidos.sync.ui.rememberGridPlace
@@ -92,7 +94,7 @@ fun PicturesScreen(
         if (items == null || items.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
             Note(stringResource(if (items == null) R.string.wm_loading else R.string.wm_nothing_found))
         }
-        items(items.orEmpty(), { it.id }) { item -> PreviewTile(list, item, item.id == selected, enabled, host) { onPick(item.id) } }
+        items(items.orEmpty(), { it.id }) { item -> PreviewTile(list, item, item.id == selected, enabled, host, entryMotion()) { onPick(item.id) } }
     }
 }
 
@@ -115,10 +117,12 @@ private fun Chosen(list: String, item: Item?, host: FieldHost) {
                 )
                 PreviewImage(list, item, host, Modifier.size(148.dp))
             }
-            Text(
-                item?.label ?: "", Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center,
-            )
+            Fade(item?.label ?: "", alignment = Alignment.Center) {
+                Text(
+                    it, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center,
+                )
+            }
         }
     }
 }

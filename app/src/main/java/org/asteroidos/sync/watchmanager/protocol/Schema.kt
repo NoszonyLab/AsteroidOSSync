@@ -96,7 +96,7 @@ data class Schema(val pages: List<Page>) {
         /** Leaves out what it does not understand: pages without fields, fields of other types */
         fun of(body: Map<String, Any?>): Schema {
             val known = HashSet<String>()
-            return Schema(body.list("pages").mapNotNull { page(it.map(), known) })
+            return Schema(body.list("pages").mapNotNull { page(it.map(), known) }.distinctBy { it.id })
         }
 
         private fun page(page: Body?, known: MutableSet<String>): Page? {

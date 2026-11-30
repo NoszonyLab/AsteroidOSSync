@@ -17,7 +17,16 @@
  */
 package org.asteroidos.sync.watchmanager.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateBounds
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,8 +44,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -49,6 +58,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,12 +68,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.StateFlow
 import org.asteroidos.sync.R
@@ -87,13 +100,22 @@ interface FieldHost {
 /** Above this many, options are in a list of their own */
 private const val MAX_BUTTONS = 8
 
-internal const val DISABLED = 0.38f
+private const val DISABLED = 0.38f
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun shade(enabled: Boolean): Float {
+    val alpha by animateFloatAsState(if (enabled) 1f else DISABLED, MaterialTheme.motionScheme.defaultEffectsSpec())
+    return alpha
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun rowShape(index: Int, count: Int): RoundedCornerShape {
-    val top = if (index == 0) 24.dp else 6.dp
-    val bottom = if (index == count - 1) 24.dp else 6.dp
-    return RoundedCornerShape(top, top, bottom, bottom)
+    val spec = MaterialTheme.motionScheme.fastSpatialSpec<Dp>()
+    val top by animateDpAsState(if (index == 0) 24.dp else 6.dp, spec)
+    val bottom by animateDpAsState(if (index == count - 1) 24.dp else 6.dp, spec)
+    return RoundedCornerShape(top.coerceAtLeast(0.dp), top.coerceAtLeast(0.dp), bottom.coerceAtLeast(0.dp), bottom.coerceAtLeast(0.dp))
 }
 
 @Composable
@@ -166,7 +188,7 @@ private fun SwitchField(field: Schema.Field, index: Int, count: Int, enabled: Bo
         .toggleable(field.value == true, enabled, Role.Switch) { set(it) },
 ) {
     Row(Modifier.heightIn(min = 48.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).alpha(if (enabled) 1f else DISABLED)) {
+        Column(Modifier.weight(1f).alpha(shade(enabled))) {
             Label(field.title)
             Unavailable(field)
         }
@@ -174,12 +196,20 @@ private fun SwitchField(field: Schema.Field, index: Int, count: Int, enabled: Bo
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun Unavailable(field: Schema.Field) {
-    if (!field.available) Text(
-        stringResource(R.string.wm_unavailable), color = MaterialTheme.colorScheme.onSurfaceVariant,
-        style = MaterialTheme.typography.bodyMedium,
-    )
+    val scheme = MaterialTheme.motionScheme
+    AnimatedVisibility(
+        !field.available,
+        enter = fadeIn(scheme.defaultEffectsSpec()) + expandVertically(scheme.defaultSpatialSpec()),
+        exit = fadeOut(scheme.fastEffectsSpec()) + shrinkVertically(scheme.defaultSpatialSpec()),
+    ) {
+        Text(
+            stringResource(R.string.wm_unavailable), color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    }
 }
 
 @Composable
@@ -189,7 +219,7 @@ private fun NumberField(field: Schema.Field, type: FieldType.Number, index: Int,
     var sent by remember { mutableFloatStateOf(Float.NaN) }
     val shown = dragged?.let { type.snap(it.toDouble()) } ?: current
     val title = field.title
-    Column(Modifier.alpha(if (enabled) 1f else DISABLED)) {
+    Column(Modifier.alpha(shade(enabled))) {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
             Label(title)
             Text(
@@ -237,7 +267,7 @@ private fun ChoiceField(field: Schema.Field, type: FieldType.Choice, index: Int,
         }
         return@Card
     }
-    Label(field.title, Modifier.alpha(if (enabled) 1f else DISABLED))
+    Label(field.title, Modifier.alpha(shade(enabled)))
     Unavailable(field)
     Column(Modifier.selectableGroup(), Arrangement.spacedBy(4.dp)) {
         type.options.chunked(2).forEach { row ->
@@ -251,17 +281,20 @@ private fun ChoiceField(field: Schema.Field, type: FieldType.Choice, index: Int,
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun OptionButton(text: String, selected: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val corner by animateDpAsState(if (selected) 26.dp else 12.dp)
+    val corner by animateDpAsState(if (selected) 26.dp else 12.dp, MaterialTheme.motionScheme.fastSpatialSpec())
+    val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Color>()
+    val container by animateColorAsState(if (selected) colors.primary else colors.surfaceContainer, effects)
+    val content by animateColorAsState(if (selected) colors.onPrimary else colors.onSurface, effects)
     Surface(
         modifier
-            .alpha(if (enabled) 1f else DISABLED)
+            .alpha(shade(enabled))
             .clip(RoundedCornerShape(corner))
             .selectable(selected, enabled, Role.RadioButton, onClick = onClick),
-        RoundedCornerShape(corner), if (selected) colors.primary else colors.surfaceContainer,
-        if (selected) colors.onPrimary else colors.onSurface,
+        RoundedCornerShape(corner), container, content,
     ) {
         Box(
             Modifier
@@ -277,7 +310,7 @@ private fun ChosenRow(field: Schema.Field, value: String?, enabled: Boolean, onC
     Row(
         Modifier
             .fillMaxWidth()
-            .alpha(if (enabled) 1f else DISABLED)
+            .alpha(shade(enabled))
             .semantics(mergeDescendants = true) {},
         Arrangement.spacedBy(16.dp),
     ) {
@@ -298,29 +331,40 @@ private fun ActionButton(text: String, enabled: Boolean, modifier: Modifier = Mo
     enabled, ButtonDefaults.filledTonalButtonColors(),
 ) { Text(text, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center) }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun OrderField(field: Schema.Field, type: FieldType.Order, index: Int, count: Int, enabled: Boolean, set: (Any) -> Unit) = Card(index, count) {
     @Suppress("UNCHECKED_CAST")
     val value = (field.value as List<String>?).orEmpty()
     Label(field.title)
     Unavailable(field)
-    Column(Modifier.alpha(if (enabled) 1f else DISABLED)) {
-        value.forEachIndexed { at, id ->
-            val option = type.options.find { it.id == id }
-            val title = if (option == null) id else field.title(option)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                // Where nothing can be left out, one is put in the place of another
-                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                IconButton({ set(value.swapped(at, at - 1)) }, enabled = enabled && at > 0) {
-                    Icon(WatchIcons.Up, stringResource(R.string.wm_move_up) + ": " + title)
-                }
-                IconButton({ set(value.swapped(at, at + 1)) }, enabled = enabled && at < value.lastIndex) {
-                    Icon(WatchIcons.Down, stringResource(R.string.wm_move_down) + ": " + title)
-                }
-                if (value.size > type.min) IconButton({ set(value - id) }, enabled = enabled) {
-                    Icon(WatchIcons.Cross, stringResource(R.string.wm_remove) + ": " + title)
-                } else Menu(field, type, value, stringResource(R.string.wm_change) + ": " + title, enabled) { new ->
-                    set(value.map { if (it == id) new else it })
+    val scheme = MaterialTheme.motionScheme
+    Column(Modifier.alpha(shade(enabled))) {
+        LookaheadScope {
+            Column(Modifier.animateContentSize(scheme.defaultSpatialSpec())) {
+                value.forEachIndexed { at, id ->
+                    key(id) {
+                        val option = type.options.find { it.id == id }
+                        val title = if (option == null) id else field.title(option)
+                        Row(
+                            Modifier.animateBounds(this@LookaheadScope, boundsTransform = { _, _ -> scheme.defaultSpatialSpec() }),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            // Where nothing can be left out, one is put in the place of another
+                            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                            IconButton({ set(value.swapped(at, at - 1)) }, enabled = enabled && at > 0) {
+                                Icon(WatchIcons.Up, stringResource(R.string.wm_move_up) + ": " + title)
+                            }
+                            IconButton({ set(value.swapped(at, at + 1)) }, enabled = enabled && at < value.lastIndex) {
+                                Icon(WatchIcons.Down, stringResource(R.string.wm_move_down) + ": " + title)
+                            }
+                            if (value.size > type.min) IconButton({ set(value - id) }, enabled = enabled) {
+                                Icon(WatchIcons.Cross, stringResource(R.string.wm_remove) + ": " + title)
+                            } else Menu(field, type, value, stringResource(R.string.wm_change) + ": " + title, enabled) { new ->
+                                set(value.map { if (it == id) new else it })
+                            }
+                        }
+                    }
                 }
             }
         }
