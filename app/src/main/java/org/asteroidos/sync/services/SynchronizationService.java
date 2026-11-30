@@ -51,6 +51,7 @@ import org.asteroidos.sync.MainActivity;
 import org.asteroidos.sync.R;
 import org.asteroidos.sync.asteroid.AsteroidBleManager;
 import org.asteroidos.sync.asteroid.IAsteroidDevice;
+import org.asteroidos.sync.asteroid.PriorityOwners;
 import org.asteroidos.sync.connectivity.IConnectivityService;
 import org.asteroidos.sync.connectivity.IService;
 import org.asteroidos.sync.connectivity.IServiceCallback;
@@ -94,6 +95,9 @@ public class SynchronizationService extends Service implements IAsteroidDevice, 
     private Messenger replyTo;
     private SharedPreferences mPrefs;
     private AsteroidBleManager mBleMngr;
+    private final PriorityOwners mPriority = new PriorityOwners(high -> {
+        if (mBleMngr.isReady()) mBleMngr.requestHighPriority(high);
+    });
     // Set when the user (or app teardown) explicitly asked to disconnect, so we
     // do not fight that intent by automatically reconnecting.
     private volatile boolean mUserInitiatedDisconnect = false;
@@ -277,7 +281,29 @@ public class SynchronizationService extends Service implements IAsteroidDevice, 
 
     @Override
     public final void requestHighPriority(boolean high) {
-        if (mBleMngr.isReady()) mBleMngr.requestHighPriority(high);
+        mPriority.request(high);
+    }
+
+    @Override
+    public final void requestHighPriority(Object owner, boolean high) {
+        mPriority.request(owner, high);
+    }
+
+    @Override
+    public final void write(UUID characteristic, byte[] value, boolean response, Runnable done, Runnable fail) {
+        // The value is not logged: it can be a password or a part of a file
+        if (mBleMngr == null || mState != ConnectionState.STATUS_CONNECTED) fail.run();
+        else mBleMngr.write(characteristic, value, response, done, fail);
+    }
+
+    @Override
+    public final int getChunkSize() {
+        return mBleMngr.getChunkSize();
+    }
+
+    @Override
+    public final boolean has(UUID characteristic) {
+        return mBleMngr != null && mBleMngr.has(characteristic);
     }
 
     @Override
@@ -351,6 +377,7 @@ public class SynchronizationService extends Service implements IAsteroidDevice, 
     @Override
     public final void onDeviceDisconnected(@NonNull BluetoothDevice device, int reason) {
         mState = ConnectionState.STATUS_DISCONNECTED;
+        mPriority.clear();
         updateNotification();
         unsyncServices();
         // Only a clean, locally requested disconnect should be left alone; any

@@ -48,6 +48,14 @@ public interface IAsteroidDevice {
     void read(UUID characteristic, IServiceCallback callback);
     /** A short connection interval while something is transferred */
     void requestHighPriority(boolean high);
+    /** The same for somebody who keeps it when others do not want it any more */
+    void requestHighPriority(Object owner, boolean high);
+    /** Writes one value, at most {@link #getChunkSize()} bytes; nothing is called when the connection is lost */
+    void write(UUID characteristic, byte[] value, boolean response, Runnable done, Runnable fail);
+    /** The most bytes of a value that can be written at once */
+    int getChunkSize();
+    /** Whether the connected watch has a TO_WATCH characteristic */
+    boolean has(UUID characteristic);
     /** Strength and PHY of the connection, for the log */
     void logSignal();
     void registerBleService(IConnectivityService service);

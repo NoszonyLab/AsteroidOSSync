@@ -121,6 +121,28 @@ public class AsteroidBleManager extends BleManager {
         writeCharacteristic(gattCharacteristic, data, gattCharacteristic.getWriteType()).split(CAPPED_SPLITTER).enqueue();
     }
 
+    public final void write(UUID characteristic, byte[] value, boolean response, Runnable done, Runnable fail) {
+        BluetoothGattCharacteristic c = sendingCharacteristics == null ? null : sendingCharacteristics.get(characteristic);
+        if (c == null) {
+            fail.run();
+            return;
+        }
+        writeCharacteristic(c, value, response ? BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                : BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE)
+                .done(device -> done.run())
+                .fail((device, status) -> fail.run())
+                .invalid(fail::run)
+                .enqueue();
+    }
+
+    public final int getChunkSize() {
+        return Math.min(getMtu() - 3, MAX_ATTRIBUTE_LENGTH);
+    }
+
+    public final boolean has(UUID characteristic) {
+        return sendingCharacteristics != null && sendingCharacteristics.containsKey(characteristic);
+    }
+
     public final void read(UUID characteristic, IServiceCallback callback) {
         BluetoothGattCharacteristic c = mReceivingCharacteristics.get(characteristic);
         if (c != null)
