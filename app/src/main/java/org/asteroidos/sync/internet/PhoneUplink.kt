@@ -16,152 +16,117 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-package org.asteroidos.sync.internet;
+package org.asteroidos.sync.internet
 
-import android.content.Context;
-import android.content.SharedPreferences;
-import android.net.ConnectivityManager;
-import android.net.DnsResolver;
-import android.net.LinkAddress;
-import android.net.LinkProperties;
-import android.net.Network;
-import android.net.NetworkCapabilities;
-import android.os.Build;
-
-import androidx.annotation.NonNull;
-import androidx.annotation.RequiresApi;
-
-import java.net.InetAddress;
-import java.net.NetworkInterface;
-import java.net.SocketException;
-import java.util.concurrent.atomic.AtomicLong;
+import android.content.Context
+import android.content.SharedPreferences
+import android.net.ConnectivityManager
+import android.net.DnsResolver
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.os.Build
+import androidx.annotation.RequiresApi
+import java.net.InetAddress
+import java.net.NetworkInterface
+import java.net.SocketException
+import java.util.concurrent.atomic.AtomicLong
 
 /** The network that the phone's apps use by default */
-public class PhoneUplink extends ConnectivityManager.NetworkCallback implements Uplink, AddressPolicy.Settings {
-    /** Megabytes a day over metered networks, 0 for no limit */
-    public static final String PREF_METERED_LIMIT = "meteredLimit";
-    public static final int PREF_METERED_LIMIT_DEFAULT = 0;
-    /** Connections to private addresses, such as those of the home network */
-    public static final String PREF_ALLOW_LAN = "allowLan";
-    private static final String PREF_USED = "meteredUsed";
-    private static final String PREF_USED_DAY = "meteredUsedDay";
-    private static final long DAY_MS = 24 * 60 * 60 * 1000;
+class PhoneUplink(ctx: Context, private val prefs: SharedPreferences) :
+    ConnectivityManager.NetworkCallback(), Uplink, AddressPolicy.Settings {
+    private val connectivity = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    private var day = prefs.getLong(PREF_USED_DAY, 0)
+    private val used = AtomicLong(prefs.getLong(PREF_USED, 0))
 
-    private final ConnectivityManager mConnectivity;
-    private final SharedPreferences mPrefs;
-    private final AtomicLong mUsed;
-    private long mDay;
-    private volatile Network mNetwork;
-    private volatile boolean mOnline;
-    private volatile boolean mMetered = true;
-    private volatile LinkProperties mLink;
+    @Volatile private var network: Network? = null
+    @Volatile private var online = false
+    @Volatile private var metered = true
+    @Volatile private var link: LinkProperties? = null
 
-    public PhoneUplink(Context ctx, SharedPreferences prefs) {
-        mConnectivity = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
-        mPrefs = prefs;
-        mDay = mPrefs.getLong(PREF_USED_DAY, 0);
-        mUsed = new AtomicLong(mPrefs.getLong(PREF_USED, 0));
-    }
+    override val isOnline: Boolean
+        get() = online
 
-    public void start() {
-        mConnectivity.registerDefaultNetworkCallback(this);
-    }
+    override val isMetered: Boolean
+        get() = metered
 
-    public void stop() {
-        mConnectivity.unregisterNetworkCallback(this);
-        mNetwork = null;
-        mOnline = false;
+    fun start() = connectivity.registerDefaultNetworkCallback(this)
+
+    fun stop() {
+        connectivity.unregisterNetworkCallback(this)
+        network = null
+        online = false
     }
 
     /** Writes the counter, which is not done for every packet */
-    public void save() {
-        mPrefs.edit().putLong(PREF_USED, mUsed.get()).putLong(PREF_USED_DAY, mDay).apply();
+    fun save() = prefs.edit().putLong(PREF_USED, used.get()).putLong(PREF_USED_DAY, day).apply()
+
+    override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+        this.network = network
+        metered = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        online = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
-    @Override
-    public void onCapabilitiesChanged(@NonNull Network network, @NonNull NetworkCapabilities caps) {
-        mNetwork = network;
-        mMetered = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
-        mOnline = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+    override fun onLinkPropertiesChanged(network: Network, link: LinkProperties) {
+        this.link = link
     }
 
-    @Override
-    public void onLinkPropertiesChanged(@NonNull Network network, @NonNull LinkProperties link) {
-        mLink = link;
+    override fun onLost(network: Network) {
+        if (network == this.network) online = false
     }
 
-    @Override
-    public void onLost(@NonNull Network network) {
-        if (network.equals(mNetwork)) mOnline = false;
-    }
-
-    @Override
-    public boolean isOnline() {
-        return mOnline;
-    }
-
-    @Override
-    public boolean isMetered() {
-        return mMetered;
-    }
-
-    @Override
-    public long remaining() {
-        long day = System.currentTimeMillis() / DAY_MS;
-        if (day != mDay) {
-            mDay = day;
-            mUsed.set(0);
+    override fun remaining(): Long {
+        val today = System.currentTimeMillis() / DAY_MS
+        if (today != day) {
+            day = today
+            used.set(0)
         }
-        int limit = mPrefs.getInt(PREF_METERED_LIMIT, PREF_METERED_LIMIT_DEFAULT);
-        return limit <= 0 ? Long.MAX_VALUE : limit * 1000000L - mUsed.get();
+        val limit = prefs.getInt(PREF_METERED_LIMIT, PREF_METERED_LIMIT_DEFAULT)
+        return if (limit <= 0) Long.MAX_VALUE else limit * 1000000L - used.get()
     }
 
-    @Override
-    public void used(int bytes, boolean metered) {
-        if (metered) mUsed.addAndGet(bytes);
+    override fun used(bytes: Int, metered: Boolean) {
+        if (metered) used.addAndGet(bytes.toLong())
     }
 
-    @Override
-    public void resolve(byte[] query, Answer answer) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) query(query, answer);
-        else answer.onAnswer(null);
+    override fun resolve(query: ByteArray, answer: Uplink.Answer) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) query(query, answer) else answer.onAnswer(null)
     }
 
     @RequiresApi(Build.VERSION_CODES.Q)
-    private void query(byte[] query, Answer answer) {
+    private fun query(query: ByteArray, answer: Uplink.Answer) {
         try {
-            DnsResolver.getInstance().rawQuery(mNetwork, query, DnsResolver.FLAG_EMPTY, Runnable::run, null,
-                    new DnsResolver.Callback<byte[]>() {
-                        @Override
-                        public void onAnswer(@NonNull byte[] data, int rcode) {
-                            answer.onAnswer(data);
-                        }
+            DnsResolver.getInstance().rawQuery(network, query, DnsResolver.FLAG_EMPTY, Runnable::run, null,
+                object : DnsResolver.Callback<ByteArray> {
+                    override fun onAnswer(data: ByteArray, rcode: Int) = answer.onAnswer(data)
 
-                        @Override
-                        public void onError(@NonNull DnsResolver.DnsException error) {
-                            answer.onAnswer(null);
-                        }
-                    });
-        } catch (RuntimeException e) {
-            answer.onAnswer(null);
+                    override fun onError(error: DnsResolver.DnsException) = answer.onAnswer(null)
+                })
+        } catch (_: RuntimeException) {
+            answer.onAnswer(null)
         }
     }
 
-    @Override
-    public boolean allowLan() {
-        return mPrefs.getBoolean(PREF_ALLOW_LAN, false);
+    override fun allowLan(): Boolean = prefs.getBoolean(PREF_ALLOW_LAN, false)
+
+    override fun isOwn(address: InetAddress): Boolean {
+        if (link?.linkAddresses?.any { it.address == address } == true) return true
+        return try {
+            NetworkInterface.getByInetAddress(address) != null
+        } catch (_: SocketException) {
+            false
+        }
     }
 
-    @Override
-    public boolean isOwn(InetAddress address) {
-        LinkProperties link = mLink;
-        if (link != null)
-            for (LinkAddress a : link.getLinkAddresses())
-                if (a.getAddress().equals(address)) return true;
-        try {
-            return NetworkInterface.getByInetAddress(address) != null;
-        } catch (SocketException e) {
-            return false;
-        }
+    companion object {
+        /** Megabytes a day over metered networks, 0 for no limit */
+        const val PREF_METERED_LIMIT = "meteredLimit"
+        const val PREF_METERED_LIMIT_DEFAULT = 0
+
+        /** Connections to private addresses, such as those of the home network */
+        const val PREF_ALLOW_LAN = "allowLan"
+        private const val PREF_USED = "meteredUsed"
+        private const val PREF_USED_DAY = "meteredUsedDay"
+        private const val DAY_MS = 24 * 60 * 60 * 1000L
     }
 }

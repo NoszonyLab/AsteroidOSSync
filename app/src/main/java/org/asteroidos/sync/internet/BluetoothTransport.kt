@@ -16,43 +16,20 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-package org.asteroidos.sync.internet;
+package org.asteroidos.sync.internet
 
-import android.bluetooth.BluetoothSocket;
-
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
+import android.bluetooth.BluetoothSocket
 
 /** A connected socket to the watch: an L2CAP channel or RFCOMM */
-public class BluetoothTransport implements Transport {
-    private final BluetoothSocket mSocket;
-    private final InputStream mIn;
-    private final OutputStream mOut;
+class BluetoothTransport(private val socket: BluetoothSocket) : Transport {
+    private val input = socket.inputStream
+    private val output = socket.outputStream
 
-    public BluetoothTransport(BluetoothSocket socket) throws IOException {
-        mSocket = socket;
-        mIn = socket.getInputStream();
-        mOut = socket.getOutputStream();
-    }
+    override fun read(buf: ByteArray): Int = input.read(buf)
 
-    @Override
-    public int read(byte[] buf) throws IOException {
-        return mIn.read(buf);
-    }
+    override fun write(data: ByteArray) = output.write(data)
 
-    @Override
-    public void write(byte[] data) throws IOException {
-        mOut.write(data);
-    }
+    override fun mtu(): Int = socket.maxTransmitPacketSize
 
-    @Override
-    public int mtu() {
-        return mSocket.getMaxTransmitPacketSize();
-    }
-
-    @Override
-    public void close() throws IOException {
-        mSocket.close();
-    }
+    override fun close() = socket.close()
 }
