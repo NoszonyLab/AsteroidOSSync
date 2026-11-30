@@ -16,956 +16,895 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-package org.asteroidos.sync.internet;
+package org.asteroidos.sync.internet
 
-import static org.asteroidos.sync.internet.Protocol.*;
-
-import java.io.Closeable;
-import java.io.IOException;
-import java.net.ConnectException;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.net.UnknownHostException;
-import java.nio.ByteBuffer;
-import java.nio.channels.DatagramChannel;
-import java.nio.channels.SelectionKey;
-import java.nio.channels.Selector;
-import java.nio.channels.SocketChannel;
-import java.security.MessageDigest;
-import java.security.SecureRandom;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.HashMap;
-import java.util.Iterator;
-import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.io.Closeable
+import java.io.IOException
+import java.net.ConnectException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.UnknownHostException
+import java.nio.ByteBuffer
+import java.nio.channels.DatagramChannel
+import java.nio.channels.SelectionKey
+import java.nio.channels.Selector
+import java.nio.channels.SocketChannel
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.max
+import kotlin.math.min
 
 /**
  * Opens connections for the watch. One thread owns the protocol and the
  * sockets, two more for each transport do its blocking reads and writes.
  */
-public final class InternetProxy implements Mux.Events, Session.Control {
-    public interface Listener {
-        void onOnline();
+internal class InternetProxy(
+    transport: Transport,
+    private val uplink: Uplink,
+    private val policy: AddressPolicy,
+    private val fastPath: FastPath?,
+    private val listener: Listener,
+) : Mux.Events, Session.Control {
+    interface Listener {
+        fun onOnline()
 
         /** Traffic, or none for a while */
-        void onActive(boolean active);
+        fun onActive(active: Boolean)
 
         /** The fast path has come, or gone */
-        default void onFast(boolean fast) {
-        }
+        fun onFast(fast: Boolean) {}
 
         /** What a transfer waits or has waited for */
-        default void onStats(String text) {
-        }
+        fun onStats(text: String) {}
 
         /** Last call; null after stop() */
-        void onEnded(Throwable cause);
+        fun onEnded(cause: Throwable?)
     }
 
-    public interface PingResult {
-        void onPing(long micros);
+    fun interface PingResult {
+        fun onPing(micros: Long)
     }
 
-    public interface SpeedResult {
+    fun interface SpeedResult {
         /** -1 bytes when the test failed */
-        void onSpeed(long bytes, long millis);
+        fun onSpeed(bytes: Long, millis: Long)
     }
 
-    private static final int HELLO_MS = 10000;
-    private static final int QUIET_MS = 4000;
-    private static final int FAST_WAIT_MS = 20000;
-    private static final int FAST_CHECK_MS = 2000;
-    /** The watch closes it after 8 s, unless it sleeps */
-    private static final int FAST_QUIET_MS = 20000;
-    private static final int FAST_TICK_MS = 500;
-    private static final int FAST_GRACE_MS = 3000;
-    private static final int FAST_STALL_MS = 3000;
-    private static final int FAST_WINDOW_TICKS = 10;
-    /** kB/s of a transfer, below that LE is as good */
-    private static final int FAST_MIN_RATE = 25;
-    private static final int RESUME_MS = 10000;
-    private static final int CONNECT_MS = 15000;
-    private static final int TCP_IDLE_MS = 600000;
-    private static final int UDP_IDLE_MS = 60000;
-    private static final int PING_MS = 30000;
-    private static final int SOCKET_BUFFER = 65536;
-    private static final int MAX_QUERIES = 32;
-    private static final long TEST_MAX = 16 << 20;
+    private class Ping(val result: PingResult) {
+        val sent = System.nanoTime()
+    }
 
-    private final Uplink mUplink;
-    private final AddressPolicy mPolicy;
-    private final FastPath mFastPath;
-    private final Listener mListener;
-    private final Selector mSelector;
-    private final Session mSession;
-    private final Mux mMux;
-    private final Pipe mPipe;
+    private val tasks = ConcurrentLinkedQueue<Runnable>()
+    private val accepted = ConcurrentLinkedQueue<Transport>()
+    @Volatile private var over = false
+    private val stopping = AtomicBoolean()
+    @Volatile private var cause: Throwable? = null
+    private val thread = Thread({ loop() }, "internet")
+
+    private val selector = Selector.open()
+    private val session =
+        Session(transport.mtu(), if (fastPath != null) FEATURE_FAST or FEATURE_ACKS else 0, this, this)
+    private val mux = session.mux
+    private val pipe = Pipe(transport, Session.PATH_LE)
+
     /** A second connection: first a candidate, then the fast path */
-    private Pipe mFast;
-    private boolean mFastListening;
-    private boolean mFastOpen;
-    private long mFastUntil;
-    private long mFastCheck;
-    private long mFastSince;
-    private long mTick;
-    private long mProgress;
-    private long mConfirmed;
-    private long mWindowConfirmed;
-    private int mTicks;
-    private int mBusyTicks;
-    private byte[] mToken;
-    private boolean mToldFast;
-    private final ConcurrentLinkedQueue<Runnable> mTasks = new ConcurrentLinkedQueue<>();
-    private final ConcurrentLinkedQueue<Transport> mAccepted = new ConcurrentLinkedQueue<>();
-    private volatile boolean mOver;
-    private final AtomicBoolean mStopping = new AtomicBoolean();
-    private volatile Throwable mCause;
-    private final Thread mLoop = new Thread(this::run, "internet");
+    private var fast: Pipe? = null
+    private var fastListening = false
+    private var fastOpen = false
+    private var fastUntil = 0L
+    private var fastCheck = 0L
+    private var fastSince = 0L
+    private var tick = 0L
+    private var progress = 0L
+    private var confirmed = 0L
+    private var windowConfirmed = 0L
+    private var ticks = 0
+    private var busyTicks = 0
+    private var token: ByteArray? = null
+    private var toldFast = false
 
-    private final long mStarted = now();
-    private long mLastTraffic;
-    private boolean mActive;
-    private long mActiveSince;
-    private long mAccounted;
-    private long mNextLine;
-    private long mLineLe;
-    private long mLineFast;
-    private long mStarvedMs;
-    private long mStatWritten;
-    private long mStatWriteMs;
-    private long mStatStarvedMs;
-    private int mQueries;
-    private int mSentPolicy = -1;
-    private long mCookie;
-    private final HashMap<Long, Ping> mPings = new HashMap<>();
-
-    private static final class Ping {
-        final long sent = System.nanoTime();
-        final PingResult result;
-
-        Ping(PingResult result) {
-            this.result = result;
-        }
-    }
+    private val started = now()
+    private var lastTraffic = 0L
+    private var active = false
+    private var activeSince = 0L
+    private var accounted = 0L
+    private var nextLine = 0L
+    private var lineLe = 0L
+    private var lineFast = 0L
+    private var starvedMs = 0L
+    private var statWritten = 0L
+    private var statWriteMs = 0L
+    private var statStarvedMs = 0L
+    private var queries = 0
+    private var sentPolicy = -1
+    private var cookie = 0L
+    private val pings = HashMap<Long, Ping>()
 
     /** A transport with its threads */
-    private final class Pipe {
-        final Transport transport;
-        final int path;
-        final ArrayBlockingQueue<byte[]> incoming = new ArrayBlockingQueue<>(16);
-        final ArrayBlockingQueue<byte[]> outgoing = new ArrayBlockingQueue<>(2);
-        volatile Throwable broken;
-        private volatile boolean mClosed;
-        /** For how long the transport did not take what was written, up to now */
-        private volatile long mWriting;
-        private volatile long mWriteMs;
-        private volatile long mWritten;
-        private final Thread mReader = new Thread(this::readLoop, "internet-rx");
-        private final Thread mWriter = new Thread(this::writeLoop, "internet-tx");
+    private inner class Pipe(val transport: Transport, val path: Int) {
+        val incoming = ArrayBlockingQueue<ByteArray>(16)
+        val outgoing = ArrayBlockingQueue<ByteArray>(2)
+        @Volatile var broken: Throwable? = null
+            private set
+        @Volatile private var closed = false
 
-        Pipe(Transport transport, int path) {
-            this.transport = transport;
-            this.path = path;
-            mReader.setDaemon(true);
-            mWriter.setDaemon(true);
+        /** Since when the transport has not taken what was written, 0 if it has */
+        @Volatile var writing = 0L
+            private set
+        @Volatile var writeMs = 0L
+            private set
+        @Volatile var written = 0L
+            private set
+        private val reader = Thread({ readLoop() }, "internet-rx").apply { isDaemon = true }
+        private val writer = Thread({ writeLoop() }, "internet-tx").apply { isDaemon = true }
+
+        val isWorkPending: Boolean
+            get() = !incoming.isEmpty() || (session.isPending(path) && outgoing.remainingCapacity() > 0)
+
+        fun start() {
+            reader.start()
+            writer.start()
         }
 
-        void start() {
-            mReader.start();
-            mWriter.start();
+        private fun fail(cause: Throwable) {
+            if (broken == null) broken = cause
+            selector.wakeup()
         }
 
-        private void broken(Throwable cause) {
-            if (broken == null) broken = cause;
-            mSelector.wakeup();
-        }
-
-        private void readLoop() {
-            byte[] buf = new byte[8192];
+        private fun readLoop() {
+            val buf = ByteArray(8192)
             try {
-                while (!mClosed) {
-                    int n = transport.read(buf);
-                    if (n < 0) throw new IOException("disconnected");
-                    incoming.put(Arrays.copyOf(buf, n));
-                    mSelector.wakeup();
+                while (!closed) {
+                    val n = transport.read(buf)
+                    if (n < 0) throw IOException("disconnected")
+                    incoming.put(buf.copyOf(n))
+                    selector.wakeup()
                 }
-            } catch (IOException e) {
-                broken(e);
-            } catch (InterruptedException ignored) {
+            } catch (e: IOException) {
+                fail(e)
+            } catch (_: InterruptedException) {
             }
         }
 
-        private void writeLoop() {
+        private fun writeLoop() {
             try {
-                while (!mClosed) {
-                    byte[] data = outgoing.take();
-                    long since = now();
-                    mWriting = since;
-                    transport.write(data);
-                    mWriting = 0;
-                    mWriteMs += now() - since;
-                    mWritten += data.length;
-                    mSelector.wakeup();
+                while (!closed) {
+                    val data = outgoing.take()
+                    val since = now()
+                    writing = since
+                    transport.write(data)
+                    writing = 0
+                    writeMs += now() - since
+                    written += data.size
+                    selector.wakeup()
                 }
-            } catch (IOException e) {
-                broken(e);
-            } catch (InterruptedException ignored) {
+            } catch (e: IOException) {
+                fail(e)
+            } catch (_: InterruptedException) {
             }
         }
 
-        void close() {
-            mClosed = true;
+        fun close() {
+            closed = true
             // the system can take its time, the other transport must not wait for it
-            if (path == Session.PATH_FAST) new Thread(() -> closeQuietly(transport), "internet-close").start();
-            else closeQuietly(transport);
-            mReader.interrupt();
-            mWriter.interrupt();
-        }
-
-        boolean isWorkPending() {
-            return !incoming.isEmpty() || (mSession.isPending(path) && outgoing.remainingCapacity() > 0);
+            if (path == Session.PATH_FAST) Thread({ closeQuietly(transport) }, "internet-close").start()
+            else closeQuietly(transport)
+            reader.interrupt()
+            writer.interrupt()
         }
     }
 
-    public InternetProxy(Transport transport, Uplink uplink, AddressPolicy policy, FastPath fastPath, Listener listener)
-            throws IOException {
-        mUplink = uplink;
-        mPolicy = policy;
-        mFastPath = fastPath;
-        mListener = listener;
-        mSelector = Selector.open();
-        mSession = new Session(transport.mtu(), fastPath != null ? FEATURE_FAST | FEATURE_ACKS : 0, this, this);
-        mMux = mSession.mux;
-        mPipe = new Pipe(transport, Session.PATH_LE);
-    }
-
-    public void start() {
-        mLoop.start();
-        mPipe.start();
+    fun start() {
+        thread.start()
+        pipe.start()
     }
 
     /** From any thread; returns at once */
-    public void stop() {
-        stop(null);
+    fun stop() = stop(null)
+
+    private fun stop(why: Throwable?) {
+        if (!stopping.compareAndSet(false, true)) return
+        cause = why
+        selector.wakeup()
     }
 
-    private void stop(Throwable cause) {
-        if (!mStopping.compareAndSet(false, true)) return;
-        mCause = cause;
-        mSelector.wakeup();
+    private fun post(task: Runnable) {
+        tasks.add(task)
+        selector.wakeup()
     }
 
-    private void post(Runnable task) {
-        mTasks.add(task);
-        mSelector.wakeup();
-    }
-
-    private static long now() {
-        return System.nanoTime() / 1000000;
-    }
-
-    private static void closeQuietly(Closeable c) {
+    private fun loop() {
         try {
-            c.close();
-        } catch (IOException ignored) {
+            while (!stopping.get()) step()
+        } catch (e: IOException) {
+            stop(e)
+        } catch (e: RuntimeException) {
+            stop(e)
         }
+        mux.shutdown(LINK)
+        for (key in selector.keys()) closeQuietly(key.channel())
+        closeFast()
+        over = true
+        closeAccepted()
+        closeQuietly(selector)
+        pipe.close()
+        if (active) listener.onActive(false)
+        listener.onEnded(cause)
     }
 
-    private void run() {
-        try {
-            while (!mStopping.get()) step();
-        } catch (IOException | RuntimeException e) {
-            stop(e);
+    private fun step() {
+        while (true) (tasks.poll() ?: break).run()
+        while (true) accepted(accepted.poll() ?: break)
+        stepFast()
+        stepPipe(pipe)
+        if (pipe.broken != null && pipe.incoming.isEmpty()) {
+            stop(pipe.broken)
+            return
         }
-        mMux.shutdown(LINK);
-        for (SelectionKey key : mSelector.keys()) closeQuietly(key.channel());
-        closeFast();
-        mOver = true;
-        closeAccepted();
-        closeQuietly(mSelector);
-        mPipe.close();
-        if (mActive) mListener.onActive(false);
-        mListener.onEnded(mCause);
-    }
+        val now = now()
+        if (!mux.isOnline && now - started > HELLO_MS) throw IOException("no hello")
+        val connecting = expire(now)
+        if (active && !connecting && queries == 0 && now - lastTraffic >= QUIET_MS) {
+            active = false
+            listener.onActive(false)
+            stats(now)
+        }
+        account(now)
+        testLine(now)
+        for (s in mux.streams) (s.end as? SocketEnd)?.arm()
 
-    private void step() throws IOException {
-        for (Runnable task; (task = mTasks.poll()) != null; ) task.run();
-        for (Transport t; (t = mAccepted.poll()) != null; ) accepted(t);
-        stepFast();
-        stepPipe(mPipe);
-        if (mPipe.broken != null && mPipe.incoming.isEmpty()) {
-            stop(mPipe.broken);
-            return;
+        val fast = fast
+        when {
+            !tasks.isEmpty() || !accepted.isEmpty() || pipe.isWorkPending || (fast != null && fast.isWorkPending) ->
+                selector.selectNow()
+            !mux.isOnline || active || fast != null || fastListening || session.isResuming -> selector.select(500)
+            !mux.streams.isEmpty() -> selector.select(30000)
+            else -> selector.select() // nothing has a deadline
         }
-        long now = now();
-        if (!mMux.isOnline() && now - mStarted > HELLO_MS) throw new IOException("no hello");
-        boolean connecting = expire(now);
-        if (mActive && !connecting && mQueries == 0 && now - mLastTraffic >= QUIET_MS) {
-            mActive = false;
-            mListener.onActive(false);
-            stats(now);
-        }
-        account(now);
-        testLine(now);
-        for (MuxStream s : mMux.streams())
-            if (s.end instanceof SocketEnd) ((SocketEnd) s.end).arm();
-
-        if (!mTasks.isEmpty() || !mAccepted.isEmpty() || mPipe.isWorkPending() || (mFast != null && mFast.isWorkPending()))
-            mSelector.selectNow();
-        else if (!mMux.isOnline() || mActive || mFast != null || mFastListening || mSession.isResuming())
-            mSelector.select(500);
-        else if (!mMux.streams().isEmpty())
-            mSelector.select(30000);
-        else
-            mSelector.select(); // nothing has a deadline
-        Iterator<SelectionKey> it = mSelector.selectedKeys().iterator();
-        while (it.hasNext()) {
-            SelectionKey key = it.next();
-            it.remove();
-            if (key.isValid()) ((SocketEnd) key.attachment()).ready(key);
+        val selected = selector.selectedKeys().iterator()
+        while (selected.hasNext()) {
+            val key = selected.next()
+            selected.remove()
+            if (key.isValid) (key.attachment() as SocketEnd).ready(key)
         }
     }
 
     /** The time since the last step belongs to what is true now */
-    private void account(long now) {
-        long since = now - mAccounted;
-        mAccounted = now;
-        if (since <= 2000 && !mSession.isFast() && mPipe.outgoing.remainingCapacity() > 0 && mMux.isStarved())
-            mStarvedMs += since;
+    private fun account(now: Long) {
+        val since = now - accounted
+        accounted = now
+        if (since <= 2000 && !session.isFast && pipe.outgoing.remainingCapacity() > 0 && mux.isStarved)
+            starvedMs += since
     }
 
     /** A line a second while a test runs */
-    private void testLine(long now) {
-        boolean test = false;
-        for (MuxStream s : mMux.streams()) test |= s.kind == KIND_SOURCE || s.kind == KIND_SINK;
-        if (!test || now < mNextLine) return;
-        mNextLine = now + 1000;
-        long fast = mFast != null ? mFast.mWritten : 0;
-        mListener.onStats("test: out LE " + (mPipe.mWritten - mLineLe) + ", classic " + Math.max(0, fast - mLineFast)
-                + " bytes; unconfirmed " + mSession.unacked() + (mMux.isStarved() ? ", no window" : "")
-                + waiting(" LE", mPipe, now) + waiting(" classic", mFast, now));
-        mLineLe = mPipe.mWritten;
-        mLineFast = fast;
+    private fun testLine(now: Long) {
+        val test = mux.streams.any { it.kind == KIND_SOURCE || it.kind == KIND_SINK }
+        if (!test || now < nextLine) return
+        nextLine = now + 1000
+        val classic = fast?.written ?: 0
+        listener.onStats("test: out LE ${pipe.written - lineLe}, classic ${max(0, classic - lineFast)}" +
+                " bytes; unconfirmed ${session.unacked}${if (mux.isStarved) ", no window" else ""}" +
+                waiting(" LE", pipe, now) + waiting(" classic", fast, now))
+        lineLe = pipe.written
+        lineFast = classic
     }
 
-    private static String waiting(String name, Pipe pipe, long now) {
-        long since = pipe != null ? pipe.mWriting : 0;
-        return since != 0 ? "," + name + " takes nothing for " + (now - since) + " ms" : "";
+    private fun waiting(name: String, pipe: Pipe?, now: Long): String {
+        val since = pipe?.writing ?: 0
+        return if (since != 0L) ",$name takes nothing for ${now - since} ms" else ""
     }
 
-    private void stats(long now) {
-        long written = mPipe.mWritten - mStatWritten, writing = mPipe.mWriteMs - mStatWriteMs;
+    private fun stats(now: Long) {
+        val written = pipe.written - statWritten
+        val writing = pipe.writeMs - statWriteMs
         if (written >= 20000)
-            mListener.onStats("LE: " + written + " bytes, " + writing + " ms until the link took them, "
-                    + (mStarvedMs - mStatStarvedMs) + " ms without window, in " + (mLastTraffic - mActiveSince) + " ms");
-        mStatWritten = mPipe.mWritten;
-        mStatWriteMs = mPipe.mWriteMs;
-        mStatStarvedMs = mStarvedMs;
+            listener.onStats("LE: $written bytes, $writing ms until the link took them, " +
+                    "${starvedMs - statStarvedMs} ms without window, in ${lastTraffic - activeSince} ms")
+        statWritten = pipe.written
+        statWriteMs = pipe.writeMs
+        statStarvedMs = starvedMs
     }
 
-    private void stepPipe(Pipe pipe) throws IOException {
-        for (byte[] data; (data = pipe.incoming.poll()) != null; ) mSession.input(pipe.path, data, data.length);
-        while (pipe.outgoing.remainingCapacity() > 0) {
-            byte[] data = mSession.output(pipe.path);
-            if (data == null) break;
-            pipe.outgoing.add(data);
+    private fun stepPipe(pipe: Pipe) {
+        while (true) {
+            val data = pipe.incoming.poll() ?: break
+            session.input(pipe.path, data, data.size)
         }
+        while (pipe.outgoing.remainingCapacity() > 0) pipe.outgoing.add(session.output(pipe.path) ?: break)
     }
 
     // The fast path
 
-    private void stepFast() throws IOException {
-        long now = now();
-        Pipe pipe = mFast;
+    private fun stepFast() {
+        val now = now()
+        val pipe = fast
         if (pipe != null) {
-            boolean known = mSession.isFast();
+            val known = session.isFast
             try {
                 // what it has brought before it broke counts
-                for (byte[] data; pipe == mFast && (data = pipe.incoming.poll()) != null; )
-                    mSession.input(pipe.path, data, data.length);
-                if (pipe == mFast) {
-                    stepPipe(pipe);
-                    if (pipe.broken != null || (mSession.isFast() && (isFastUnwanted(now) || isFastUseless(now))))
-                        dropFast();
+                while (pipe === fast) {
+                    val data = pipe.incoming.poll() ?: break
+                    session.input(pipe.path, data, data.size)
                 }
-            } catch (ProtocolException e) {
-                if (known) throw e;
+                if (pipe === fast) {
+                    stepPipe(pipe)
+                    if (pipe.broken != null || (session.isFast && (isFastUnwanted(now) || isFastUseless(pipe, now))))
+                        dropFast()
+                }
+            } catch (e: ProtocolException) {
+                if (known) throw e
                 // it was not the watch
-                dropFast();
+                dropFast()
             }
         }
-        if (mSession.isFast() != mToldFast) {
-            mToldFast = mSession.isFast();
-            mListener.onFast(mToldFast);
+        if (session.isFast != toldFast) {
+            toldFast = session.isFast
+            listener.onFast(toldFast)
         }
-        if (mFastUntil != 0 && now >= mFastUntil) {
-            if (mSession.isResuming()) throw new IOException("the watch does not take over from the fast path");
-            closeFast();
+        if (fastUntil != 0L && now >= fastUntil) {
+            if (session.isResuming) throw IOException("the watch does not take over from the fast path")
+            closeFast()
         }
     }
 
     /** Nothing gets through, or so little that the old path is as good */
-    private boolean isFastUseless(long now) {
-        if (now < mTick) return false;
-        mTick = now + FAST_TICK_MS;
-        mSession.confirm();
-        long confirmed = mSession.confirmed();
-        boolean busy = mFast.outgoing.remainingCapacity() == 0 || mSession.unacked() >= 32768;
-        if (confirmed != mConfirmed || mSession.unacked() == 0) mProgress = now;
-        mConfirmed = confirmed;
-        if (now - mFastSince < FAST_GRACE_MS && confirmed == mWindowConfirmed) {
+    private fun isFastUseless(pipe: Pipe, now: Long): Boolean {
+        if (now < tick) return false
+        tick = now + FAST_TICK_MS
+        session.confirm()
+        val sofar = session.confirmed
+        val busy = pipe.outgoing.remainingCapacity() == 0 || session.unacked >= 32768
+        if (sofar != confirmed || session.unacked == 0) progress = now
+        confirmed = sofar
+        if (now - fastSince < FAST_GRACE_MS && sofar == windowConfirmed) {
             // the old path may still have to bring what comes first
-            mProgress = now;
-            return false;
+            progress = now
+            return false
         }
-        boolean acks = (mMux.peerFeatures() & FEATURE_ACKS) != 0;
-        if (now - mProgress >= FAST_STALL_MS && (acks || mSession.unacked() >= 16384)) {
-            mListener.onStats("fast path given up, nothing confirmed for " + (now - mProgress) + " ms");
-            return true;
+        val acks = (mux.peerFeatures and FEATURE_ACKS) != 0
+        if (now - progress >= FAST_STALL_MS && (acks || session.unacked >= 16384)) {
+            listener.onStats("fast path given up, nothing confirmed for ${now - progress} ms")
+            return true
         }
-        if (busy) mBusyTicks++;
-        if (++mTicks < FAST_WINDOW_TICKS) return false;
-        boolean slow = mBusyTicks >= FAST_WINDOW_TICKS * 8 / 10
-                && confirmed - mWindowConfirmed < (long) FAST_MIN_RATE * FAST_TICK_MS * FAST_WINDOW_TICKS;
-        if (slow) mListener.onStats("fast path given up, " + (confirmed - mWindowConfirmed) + " bytes in 5 s");
-        mTicks = mBusyTicks = 0;
-        mWindowConfirmed = confirmed;
-        return slow;
+        if (busy) busyTicks++
+        if (++ticks < FAST_WINDOW_TICKS) return false
+        val slow = busyTicks >= FAST_WINDOW_TICKS * 8 / 10 &&
+                sofar - windowConfirmed < FAST_MIN_RATE.toLong() * FAST_TICK_MS * FAST_WINDOW_TICKS
+        if (slow) listener.onStats("fast path given up, ${sofar - windowConfirmed} bytes in 5 s")
+        busyTicks = 0
+        ticks = 0
+        windowConfirmed = sofar
+        return slow
     }
 
-    private boolean isFastUnwanted(long now) {
-        if (now < mFastCheck) return false;
-        mFastCheck = now + FAST_CHECK_MS;
-        return mFastPath.isPowerSaving() || !mFastPath.isAllowed() || now - mLastTraffic >= FAST_QUIET_MS;
+    private fun isFastUnwanted(now: Long): Boolean {
+        if (now < fastCheck) return false
+        fastCheck = now + FAST_CHECK_MS
+        return fastPath == null || fastPath.isPowerSaving || !fastPath.isAllowed ||
+                now - lastTraffic >= FAST_QUIET_MS
     }
 
     /** The connection, but not the wait for another one */
-    private void dropFast() {
-        if (mSession.isFast()) {
-            closeFast();
-        } else if (mFast != null) {
-            mFast.close();
-            mFast = null;
+    private fun dropFast() {
+        if (session.isFast) {
+            closeFast()
+        } else {
+            fast?.close()
+            fast = null
         }
     }
 
     /** Whatever there is of one */
-    private void closeFast() {
-        mFastUntil = 0;
-        mToken = null;
-        mFastListening = false;
-        if (mFastOpen) {
-            mFastOpen = false;
-            mFastPath.close();
+    private fun closeFast() {
+        fastUntil = 0
+        token = null
+        fastListening = false
+        if (fastOpen) {
+            fastOpen = false
+            fastPath?.close()
         }
-        if (mFast != null) {
-            mFast.close();
-            mFast = null;
-        }
-        if (mSession.isFast()) {
-            mSession.fastDown();
-            mFastUntil = now() + RESUME_MS;
+        fast?.close()
+        fast = null
+        if (session.isFast) {
+            session.fastDown()
+            fastUntil = now() + RESUME_MS
         }
     }
 
     /** From any thread, also when all is over */
-    private void onAccepted(Transport transport) {
-        mAccepted.add(transport);
-        if (mOver) closeAccepted();
-        else mSelector.wakeup();
+    private fun onAccepted(transport: Transport) {
+        accepted.add(transport)
+        if (over) closeAccepted() else selector.wakeup()
     }
 
-    private void closeAccepted() {
-        for (Transport t; (t = mAccepted.poll()) != null; ) closeQuietly(t);
+    private fun closeAccepted() {
+        while (true) closeQuietly(accepted.poll() ?: break)
     }
 
-    private void accepted(Transport transport) {
-        if (!mFastListening) {
-            closeQuietly(transport);
-            return;
+    private fun accepted(transport: Transport) {
+        if (!fastListening) {
+            closeQuietly(transport)
+            return
         }
-        dropFast(); // somebody who only holds the line
-        mSession.fastOpen();
-        mFast = new Pipe(transport, Session.PATH_FAST);
-        mFast.start();
+        dropFast() // somebody who only holds the line
+        session.fastOpen()
+        fast = Pipe(transport, Session.PATH_FAST).apply { start() }
     }
 
-    @Override
-    public void onControl(int path, int type, byte[] data) throws ProtocolException {
-        int attempt = data[0] & 255;
+    override fun onControl(path: Int, type: Int, data: ByteArray) {
+        val attempt = data[0].toInt() and 255
         if (type == CONTROL_REQUEST && path == Session.PATH_LE) {
-            if (mSession.isFast() || mSession.isResuming()) return;
-            closeFast();
-            mSession.setAttempt(attempt);
-            int refusal = mFastPath == null || !mFastPath.isAllowed() ? REFUSE_OFF
-                    : mFastPath.isPowerSaving() ? REFUSE_POWER_SAVING : 0;
-            if (refusal == 0 && !mFastPath.open(this::onAccepted)) refusal = REFUSE_OFF;
-            if (refusal != 0) {
-                mSession.control(Session.PATH_LE, CONTROL_REFUSE, (byte) attempt, (byte) refusal);
-                return;
-            }
-            traffic();
-            mFastListening = mFastOpen = true;
-            mFastUntil = now() + FAST_WAIT_MS;
-            mToken = new byte[TOKEN];
-            new SecureRandom().nextBytes(mToken);
-            byte[] offer = new byte[2 + TOKEN];
-            offer[0] = (byte) attempt;
-            offer[1 + TOKEN] = (byte) mFastPath.channel();
-            System.arraycopy(mToken, 0, offer, 1, TOKEN);
-            mSession.control(Session.PATH_LE, CONTROL_OFFER, offer);
+            onRequest(attempt)
         } else if (type == CONTROL_HELLO && path == Session.PATH_FAST) {
-            // Who connects is the watch if it knows what went over the encrypted LE connection
-            byte[] token = data.length == 1 + TOKEN ? Arrays.copyOfRange(data, 1, data.length) : new byte[0];
-            boolean genuine = mToken != null && attempt == mSession.attempt() && MessageDigest.isEqual(token, mToken);
-            if (!genuine) throw new ProtocolException("wrong token");
-            mToken = null;
-            // the service stays: some phones take the end of it for the end of the traffic, and save power
-            mFastListening = false;
-            mFastUntil = 0;
-            mSession.control(Session.PATH_FAST, CONTROL_READY, (byte) attempt);
-            mSession.fastUp();
-            traffic();
-            mFastSince = mProgress = now();
-            mConfirmed = mWindowConfirmed = mSession.confirmed();
-            mTicks = mBusyTicks = 0;
-        } else if (type == CONTROL_CANCEL && attempt == mSession.attempt() && !mSession.isFast()) {
-            closeFast();
+            onHello(attempt, data)
+        } else if (type == CONTROL_CANCEL && attempt == session.attempt && !session.isFast) {
+            closeFast()
         } else if (type == CONTROL_RESUME) {
-            closeFast();
-            mFastUntil = 0;
+            closeFast()
+            fastUntil = 0
         }
+    }
+
+    private fun onRequest(attempt: Int) {
+        if (session.isFast || session.isResuming) return
+        closeFast()
+        session.attempt = attempt
+        val path = fastPath
+        val refusal = when {
+            path == null || !path.isAllowed -> REFUSE_OFF
+            path.isPowerSaving -> REFUSE_POWER_SAVING
+            !path.open(::onAccepted) -> REFUSE_OFF
+            else -> 0
+        }
+        if (path == null || refusal != 0) {
+            session.control(Session.PATH_LE, CONTROL_REFUSE, attempt.toByte(), refusal.toByte())
+            return
+        }
+        traffic()
+        fastOpen = true
+        fastListening = true
+        fastUntil = now() + FAST_WAIT_MS
+        val secret = ByteArray(TOKEN)
+        token = secret
+        SecureRandom().nextBytes(secret)
+        val offer = ByteArray(2 + TOKEN)
+        offer[0] = attempt.toByte()
+        offer[1 + TOKEN] = path.channel().toByte()
+        System.arraycopy(secret, 0, offer, 1, TOKEN)
+        session.control(Session.PATH_LE, CONTROL_OFFER, *offer)
+    }
+
+    private fun onHello(attempt: Int, data: ByteArray) {
+        // Who connects is the watch if it knows what went over the encrypted LE connection
+        val said = if (data.size == 1 + TOKEN) data.copyOfRange(1, data.size) else ByteArray(0)
+        val genuine = token != null && attempt == session.attempt && MessageDigest.isEqual(said, token)
+        if (!genuine) throw ProtocolException("wrong token")
+        token = null
+        // the service stays: some phones take the end of it for the end of the traffic, and save power
+        fastListening = false
+        fastUntil = 0
+        session.control(Session.PATH_FAST, CONTROL_READY, attempt.toByte())
+        session.fastUp()
+        traffic()
+        progress = now()
+        fastSince = progress
+        windowConfirmed = session.confirmed
+        confirmed = windowConfirmed
+        busyTicks = 0
+        ticks = 0
     }
 
     /** True while a connection is being made */
-    private boolean expire(long now) {
-        boolean connecting = false;
-        for (MuxStream s : new ArrayList<>(mMux.streams())) {
-            if (!(s.end instanceof SocketEnd)) continue;
-            SocketEnd e = (SocketEnd) s.end;
-            if (now >= e.deadline) {
-                e.close();
-                if (s.answered) s.reset(TIMEOUT);
-                else s.refuse(TIMEOUT);
+    private fun expire(now: Long): Boolean {
+        var connecting = false
+        for (s in ArrayList(mux.streams)) {
+            val end = s.end as? SocketEnd ?: continue
+            if (now >= end.deadline) {
+                end.close()
+                if (s.answered) s.reset(TIMEOUT) else s.refuse(TIMEOUT)
             } else if (!s.answered) {
-                connecting = true;
+                connecting = true
             }
         }
-        return connecting;
+        return connecting
     }
 
-    private void traffic() {
-        mLastTraffic = now();
-        if (!mActive) {
-            mActive = true;
-            mActiveSince = mLastTraffic;
-            mListener.onActive(true);
+    private fun traffic() {
+        lastTraffic = now()
+        if (!active) {
+            active = true
+            activeSince = lastTraffic
+            listener.onActive(true)
         }
     }
 
-    private void sendPolicy() {
-        boolean metered = mUplink.isMetered();
-        int flags = (mUplink.isOnline() ? POLICY_ONLINE : 0) | (metered ? POLICY_METERED : 0);
-        if (flags == mSentPolicy) return;
-        mSentPolicy = flags;
-        mMux.policy(flags, metered ? (int) Math.max(0, Math.min(Integer.MAX_VALUE, mUplink.remaining() / 1024)) : -1);
+    private fun sendPolicy() {
+        val metered = uplink.isMetered
+        val flags = (if (uplink.isOnline) POLICY_ONLINE else 0) or (if (metered) POLICY_METERED else 0)
+        if (flags == sentPolicy) return
+        sentPolicy = flags
+        mux.policy(flags, if (metered) (uplink.remaining() / 1024).coerceIn(0, Int.MAX_VALUE.toLong()).toInt() else -1)
     }
 
     /** Counts; false when the limit is reached */
-    private boolean spend(int bytes) {
-        boolean metered = mUplink.isMetered();
-        traffic();
-        mUplink.used(bytes, metered);
-        return !metered || mUplink.remaining() > 0;
+    private fun spend(bytes: Int): Boolean {
+        val metered = uplink.isMetered
+        traffic()
+        uplink.used(bytes, metered)
+        return !metered || uplink.remaining() > 0
     }
 
-    private int refusal() {
-        if (!mUplink.isOnline()) return UNREACHABLE;
-        return mUplink.isMetered() && mUplink.remaining() <= 0 ? QUOTA : OK;
+    private fun refusal(): Int = when {
+        !uplink.isOnline -> UNREACHABLE
+        uplink.isMetered && uplink.remaining() <= 0 -> QUOTA
+        else -> OK
     }
 
     // From the watch
 
-    @Override
-    public void online() {
-        sendPolicy();
-        mListener.onOnline();
+    override fun online() {
+        sendPolicy()
+        listener.onOnline()
     }
 
-    @Override
-    public void incoming(MuxStream stream, byte[] address, int port, long bytes) {
-        traffic();
-        sendPolicy();
+    override fun incoming(stream: MuxStream, address: ByteArray?, port: Int, bytes: Long) {
+        traffic()
+        sendPolicy()
         if (address == null) {
             if (bytes > TEST_MAX) {
-                stream.refuse(DENIED);
-                return;
+                stream.refuse(DENIED)
+                return
             }
-            stream.end = new TestEnd(stream, stream.kind == KIND_SOURCE ? bytes : 0);
-            stream.accept();
-            if (stream.kind == KIND_SOURCE) stream.readable();
-            return;
+            stream.end = TestEnd(stream, if (stream.kind == KIND_SOURCE) bytes else 0)
+            stream.accept()
+            if (stream.kind == KIND_SOURCE) stream.readable()
+            return
         }
         try {
-            InetAddress target = InetAddress.getByAddress(address);
-            int code = mPolicy.isAllowed(target) ? refusal() : DENIED;
+            val target = InetAddress.getByAddress(address)
+            val code = if (policy.isAllowed(target)) refusal() else DENIED
             if (code != OK) {
-                stream.refuse(code);
-                return;
+                stream.refuse(code)
+                return
             }
-            InetSocketAddress to = new InetSocketAddress(target, port);
-            SocketEnd end = stream.kind == KIND_TCP ? new TcpEnd(stream) : new UdpEnd(stream);
-            stream.end = end;
-            end.connect(to);
-        } catch (UnknownHostException e) {
-            stream.refuse(DENIED);
-        } catch (IOException | RuntimeException e) {
-            if (stream.end instanceof SocketEnd) ((SocketEnd) stream.end).close();
-            stream.refuse(codeOf(e));
+            val to = InetSocketAddress(target, port)
+            val end = if (stream.kind == KIND_TCP) TcpEnd(stream) else UdpEnd(stream)
+            stream.end = end
+            end.connect(to)
+        } catch (_: UnknownHostException) {
+            stream.refuse(DENIED)
+        } catch (e: IOException) {
+            notConnected(stream, e)
+        } catch (e: RuntimeException) {
+            notConnected(stream, e)
         }
     }
 
-    private static int codeOf(Exception e) {
-        String m = String.valueOf(e.getMessage());
-        return e instanceof ConnectException && !m.contains("unreach") && !m.contains("route") ? REFUSED : UNREACHABLE;
+    private fun notConnected(stream: MuxStream, e: Exception) {
+        (stream.end as? SocketEnd)?.close()
+        stream.refuse(codeOf(e))
     }
 
-    @Override
-    public void dns(int id, byte[] query) {
-        traffic();
-        sendPolicy();
-        if (query.length < 12) return;
-        if (refusal() != OK || mQueries >= MAX_QUERIES) {
-            failDns(id, query);
-            return;
+    override fun dns(id: Int, query: ByteArray) {
+        traffic()
+        sendPolicy()
+        if (query.size < 12) return
+        if (refusal() != OK || queries >= MAX_QUERIES) {
+            failDns(id, query)
+            return
         }
-        mQueries++;
-        spend(query.length);
-        AtomicBoolean once = new AtomicBoolean();
-        mUplink.resolve(query, answer -> {
-            if (!once.compareAndSet(false, true)) return;
-            post(() -> {
-                mQueries--;
-                if (answer == null || answer.length < 12) {
-                    failDns(id, query);
-                } else {
-                    spend(answer.length);
-                    mMux.dnsReply(id, fit(query, answer));
-                }
-            });
-        });
-    }
-
-    private void failDns(int id, byte[] query) {
-        byte[] a = Arrays.copyOf(query, 12);
-        a[2] = (byte) (0x80 | query[2] & 0x79);
-        a[3] = (byte) 0x82; // SERVFAIL
-        Arrays.fill(a, 4, 12, (byte) 0);
-        mMux.dnsReply(id, a);
-    }
-
-    /** The watch's id, and a truncated answer instead of one that is too long for a packet */
-    private static byte[] fit(byte[] query, byte[] answer) {
-        byte[] a = Arrays.copyOf(answer, answer.length <= MAX_DGRAM ? answer.length : 12);
-        if (answer.length > MAX_DGRAM) {
-            a[2] |= 2;
-            Arrays.fill(a, 4, 12, (byte) 0);
+        queries++
+        spend(query.size)
+        val once = AtomicBoolean()
+        uplink.resolve(query) { answer ->
+            if (once.compareAndSet(false, true)) post { onAnswer(id, query, answer) }
         }
-        a[0] = query[0];
-        a[1] = query[1];
-        return a;
     }
 
-    @Override
-    public void pong(long cookie) {
-        Ping p = mPings.remove(cookie);
-        if (p != null) p.result.onPing((System.nanoTime() - p.sent) / 1000);
+    private fun onAnswer(id: Int, query: ByteArray, answer: ByteArray?) {
+        queries--
+        if (answer == null || answer.size < 12) {
+            failDns(id, query)
+        } else {
+            spend(answer.size)
+            mux.dnsReply(id, fit(query, answer))
+        }
+    }
+
+    private fun failDns(id: Int, query: ByteArray) {
+        val a = query.copyOf(12)
+        a[2] = (0x80 or (query[2].toInt() and 0x79)).toByte()
+        a[3] = 0x82.toByte() // SERVFAIL
+        a.fill(0, 4, 12)
+        mux.dnsReply(id, a)
+    }
+
+    override fun pong(cookie: Long) {
+        val ping = pings.remove(cookie) ?: return
+        ping.result.onPing((System.nanoTime() - ping.sent) / 1000)
     }
 
     // Tests that the phone starts
 
-    public void ping(PingResult result) {
-        post(() -> {
-            long old = System.nanoTime() - PING_MS * 1000000L;
-            mPings.values().removeIf(p -> p.sent < old);
-            traffic();
-            if (mMux.ping(++mCookie)) mPings.put(mCookie, new Ping(result));
-        });
+    fun ping(result: PingResult) = post {
+        val old = System.nanoTime() - PING_MS * 1000000L
+        pings.values.removeIf { it.sent < old }
+        traffic()
+        if (mux.ping(++cookie)) pings[cookie] = Ping(result)
     }
 
-    public void speed(boolean toWatch, int bytes, SpeedResult result) {
-        post(() -> {
-            traffic();
-            SpeedEnd end = new SpeedEnd(toWatch ? bytes : 0, result);
-            end.stream = mMux.openTest(toWatch ? KIND_SINK : KIND_SOURCE, bytes, end);
-            if (end.stream == null) result.onSpeed(-1, 0);
-        });
+    fun speed(toWatch: Boolean, bytes: Int, result: SpeedResult) = post {
+        traffic()
+        val end = SpeedEnd(if (toWatch) bytes else 0, result)
+        val stream = mux.openTest(if (toWatch) KIND_SINK else KIND_SOURCE, bytes, end)
+        if (stream != null) end.stream = stream else result.onSpeed(-1, 0)
     }
 
-    private final class SpeedEnd implements StreamEnd {
-        private final long mStart = now();
-        private final SpeedResult mResult;
-        private long mBytes;
-        private int mLeft;
-        MuxStream stream;
+    private inner class SpeedEnd(private var left: Int, private val result: SpeedResult) : StreamEnd {
+        private val start = now()
+        private var bytes = 0L
+        lateinit var stream: MuxStream
 
-        SpeedEnd(int left, SpeedResult result) {
-            mLeft = left;
-            mResult = result;
+        override fun opened(code: Int) {
+            if (code == OK) stream.readable() else result.onSpeed(-1, 0)
         }
 
-        @Override
-        public void opened(int code) {
-            if (code == OK) stream.readable();
-            else mResult.onSpeed(-1, 0);
+        override fun write(data: ByteArray, off: Int, len: Int): Int {
+            traffic()
+            bytes += len
+            return len
         }
 
-        @Override
-        public int write(byte[] data, int off, int len) {
-            traffic();
-            mBytes += len;
-            return len;
+        override fun read(out: ByteArray, off: Int, len: Int): Int {
+            if (left == 0) return -1
+            traffic()
+            val n = min(len, left)
+            left -= n
+            bytes += n
+            return n
         }
 
-        @Override
-        public int read(byte[] out, int off, int len) {
-            if (mLeft == 0) return -1;
-            traffic();
-            int n = Math.min(len, mLeft);
-            mLeft -= n;
-            mBytes += n;
-            return n;
-        }
-
-        @Override
-        public void closed(int code) {
-            mResult.onSpeed(code == OK ? mBytes : -1, now() - mStart);
-        }
+        override fun closed(code: Int) = result.onSpeed(if (code == OK) bytes else -1, now() - start)
     }
 
     /** The watch's speed test */
-    private final class TestEnd implements StreamEnd {
-        private final MuxStream mStream;
-        private long mLeft;
-        private boolean mFinished;
+    private inner class TestEnd(private val stream: MuxStream, private var left: Long) : StreamEnd {
+        private var finished = false
 
-        TestEnd(MuxStream stream, long left) {
-            mStream = stream;
-            mLeft = left;
+        override fun write(data: ByteArray, off: Int, len: Int): Int {
+            traffic()
+            return len
         }
 
-        @Override
-        public int write(byte[] data, int off, int len) {
-            traffic();
-            return len;
+        override fun read(out: ByteArray, off: Int, len: Int): Int {
+            if (stream.kind == KIND_SINK && !finished) return 0
+            if (left == 0L) return -1
+            traffic()
+            val n = min(len.toLong(), left).toInt()
+            left -= n
+            return n
         }
 
-        @Override
-        public int read(byte[] out, int off, int len) {
-            if (mStream.kind == KIND_SINK && !mFinished) return 0;
-            if (mLeft == 0) return -1;
-            traffic();
-            int n = (int) Math.min(len, mLeft);
-            mLeft -= n;
-            return n;
-        }
-
-        @Override
-        public void fin() {
-            mFinished = true;
-            mStream.readable();
+        override fun fin() {
+            finished = true
+            stream.readable()
         }
     }
 
     // Sockets
 
-    private abstract class SocketEnd implements StreamEnd {
-        final MuxStream stream;
-        SelectionKey key;
-        long deadline;
+    private abstract inner class SocketEnd(val stream: MuxStream) : StreamEnd {
+        protected var key: SelectionKey? = null
+        var deadline = 0L
+            protected set
 
-        SocketEnd(MuxStream stream) {
-            this.stream = stream;
+        abstract fun connect(to: InetSocketAddress)
+
+        abstract fun ready(selected: SelectionKey)
+
+        abstract fun arm()
+
+        abstract fun close()
+
+        protected fun interest(ops: Int) {
+            val key = key ?: return
+            if (key.isValid && key.interestOps() != ops) key.interestOps(ops)
         }
 
-        abstract void connect(InetSocketAddress to) throws IOException;
-
-        abstract void ready(SelectionKey key);
-
-        abstract void arm();
-
-        abstract void close();
-
-        void interest(int ops) {
-            if (key != null && key.isValid() && key.interestOps() != ops) key.interestOps(ops);
-        }
-
-        @Override
-        public void closed(int code) {
-            close();
-        }
+        override fun closed(code: Int) = close()
     }
 
-    private final class TcpEnd extends SocketEnd {
-        private final SocketChannel mChannel;
+    private inner class TcpEnd(stream: MuxStream) : SocketEnd(stream) {
+        private val channel = SocketChannel.open()
 
-        TcpEnd(MuxStream stream) throws IOException {
-            super(stream);
-            mChannel = SocketChannel.open();
-            deadline = now() + CONNECT_MS;
+        init {
+            deadline = now() + CONNECT_MS
         }
 
-        @Override
-        void connect(InetSocketAddress to) throws IOException {
-            mChannel.configureBlocking(false);
-            mChannel.socket().setTcpNoDelay(true);
+        override fun connect(to: InetSocketAddress) {
+            channel.configureBlocking(false)
+            channel.socket().tcpNoDelay = true
             // what is in here has been paid for
-            mChannel.socket().setReceiveBufferSize(SOCKET_BUFFER);
-            key = mChannel.register(mSelector, SelectionKey.OP_CONNECT, this);
-            if (mChannel.connect(to)) established();
+            channel.socket().receiveBufferSize = SOCKET_BUFFER
+            key = channel.register(selector, SelectionKey.OP_CONNECT, this)
+            if (channel.connect(to)) established()
         }
 
-        private void established() {
-            deadline = now() + TCP_IDLE_MS;
-            stream.accept();
+        private fun established() {
+            deadline = now() + TCP_IDLE_MS
+            stream.accept()
         }
 
-        @Override
-        void ready(SelectionKey key) {
+        override fun ready(selected: SelectionKey) {
             if (!stream.answered) {
-                traffic();
+                traffic()
                 try {
-                    if (mChannel.finishConnect()) established();
-                } catch (IOException e) {
-                    close();
-                    stream.refuse(codeOf(e));
+                    if (channel.finishConnect()) established()
+                } catch (e: IOException) {
+                    close()
+                    stream.refuse(codeOf(e))
                 }
-                return;
+                return
             }
-            if (key.isWritable()) stream.writable();
-            if (key.isValid() && key.isReadable()) stream.readable();
+            if (selected.isWritable) stream.writable()
+            if (selected.isValid && selected.isReadable) stream.readable()
         }
 
-        @Override
-        void arm() {
-            if (!stream.answered) return;
-            interest((stream.wantsRead() ? SelectionKey.OP_READ : 0) | (stream.wantsWrite() ? SelectionKey.OP_WRITE : 0));
+        override fun arm() {
+            if (!stream.answered) return
+            interest((if (stream.wantsRead()) SelectionKey.OP_READ else 0) or
+                    (if (stream.wantsWrite()) SelectionKey.OP_WRITE else 0))
         }
 
-        @Override
-        public int write(byte[] data, int off, int len) {
+        override fun write(data: ByteArray, off: Int, len: Int): Int {
             try {
-                int n = mChannel.write(ByteBuffer.wrap(data, off, len));
-                return n > 0 && !paid(n) ? -1 : n;
-            } catch (IOException e) {
-                return -1;
+                val n = channel.write(ByteBuffer.wrap(data, off, len))
+                return if (n > 0 && !paid(n)) -1 else n
+            } catch (_: IOException) {
+                return -1
             }
         }
 
-        @Override
-        public int read(byte[] out, int off, int len) {
+        override fun read(out: ByteArray, off: Int, len: Int): Int {
             try {
-                int n = mChannel.read(ByteBuffer.wrap(out, off, len));
-                return n > 0 && !paid(n) ? -2 : n;
-            } catch (IOException e) {
-                return -2;
+                val n = channel.read(ByteBuffer.wrap(out, off, len))
+                return if (n > 0 && !paid(n)) -2 else n
+            } catch (_: IOException) {
+                return -2
             }
         }
 
-        private boolean paid(int n) {
-            deadline = now() + TCP_IDLE_MS;
-            return spend(n);
+        private fun paid(n: Int): Boolean {
+            deadline = now() + TCP_IDLE_MS
+            return spend(n)
         }
 
-        @Override
-        public void fin() {
+        override fun fin() {
             try {
-                mChannel.socket().shutdownOutput();
-            } catch (IOException ignored) {
+                channel.socket().shutdownOutput()
+            } catch (_: IOException) {
             }
         }
 
-        @Override
-        public void closed(int code) {
+        override fun closed(code: Int) {
             // the server is told the difference
             if (code != OK) {
                 try {
-                    mChannel.socket().setSoLinger(true, 0);
-                } catch (IOException ignored) {
+                    channel.socket().setSoLinger(true, 0)
+                } catch (_: IOException) {
                 }
             }
-            close();
+            close()
         }
 
-        @Override
-        void close() {
-            closeQuietly(mChannel);
-        }
+        override fun close() = closeQuietly(channel)
     }
 
-    private final class UdpEnd extends SocketEnd {
-        private final DatagramChannel mChannel;
-        private final ByteBuffer mBuf = ByteBuffer.allocate(MAX_DGRAM + 1);
+    private inner class UdpEnd(stream: MuxStream) : SocketEnd(stream) {
+        private val channel = DatagramChannel.open()
+        private val buf = ByteBuffer.allocate(MAX_DGRAM + 1)
 
-        UdpEnd(MuxStream stream) throws IOException {
-            super(stream);
-            mChannel = DatagramChannel.open();
-            deadline = now() + UDP_IDLE_MS;
+        init {
+            deadline = now() + UDP_IDLE_MS
         }
 
-        @Override
-        void connect(InetSocketAddress to) throws IOException {
-            mChannel.configureBlocking(false);
-            mChannel.connect(to);
-            key = mChannel.register(mSelector, SelectionKey.OP_READ, this);
-            stream.accept();
+        override fun connect(to: InetSocketAddress) {
+            channel.configureBlocking(false)
+            channel.connect(to)
+            key = channel.register(selector, SelectionKey.OP_READ, this)
+            stream.accept()
         }
 
-        @Override
-        void arm() {
-        }
+        override fun arm() {}
 
-        @Override
-        void ready(SelectionKey key) {
-            for (int i = 0; i < 8; i++) {
-                int n;
-                mBuf.clear();
-                try {
-                    n = mChannel.read(mBuf);
-                } catch (IOException e) {
-                    close();
-                    stream.reset(REFUSED);
-                    return;
+        override fun ready(selected: SelectionKey) {
+            repeat(8) {
+                buf.clear()
+                val n = try {
+                    channel.read(buf)
+                } catch (_: IOException) {
+                    close()
+                    stream.reset(REFUSED)
+                    return
                 }
-                if (n <= 0 || !paid(n)) return;
+                if (n <= 0 || !paid(n)) return
                 // larger than the watch's packets: dropped
-                if (n <= MAX_DGRAM) stream.datagram(mBuf.array(), n);
+                if (n <= MAX_DGRAM) stream.datagram(buf.array(), n)
             }
         }
 
-        @Override
-        public void datagram(byte[] data) {
-            if (!paid(data.length)) return;
+        override fun datagram(data: ByteArray) {
+            if (!paid(data.size)) return
             try {
-                mChannel.write(ByteBuffer.wrap(data));
-            } catch (IOException ignored) {
+                channel.write(ByteBuffer.wrap(data))
+            } catch (_: IOException) {
                 // the answer, if any, says more
             }
         }
 
-        private boolean paid(int n) {
-            deadline = now() + UDP_IDLE_MS;
-            if (spend(n)) return true;
-            close();
-            stream.reset(QUOTA);
-            return false;
+        private fun paid(n: Int): Boolean {
+            deadline = now() + UDP_IDLE_MS
+            if (spend(n)) return true
+            close()
+            stream.reset(QUOTA)
+            return false
         }
 
-        @Override
-        void close() {
-            closeQuietly(mChannel);
+        override fun close() = closeQuietly(channel)
+    }
+
+    private companion object {
+        const val HELLO_MS = 10000
+        const val QUIET_MS = 4000
+        const val FAST_WAIT_MS = 20000
+        const val FAST_CHECK_MS = 2000
+
+        /** The watch closes it after 8 s, unless it sleeps */
+        const val FAST_QUIET_MS = 20000
+        const val FAST_TICK_MS = 500
+        const val FAST_GRACE_MS = 3000
+        const val FAST_STALL_MS = 3000
+        const val FAST_WINDOW_TICKS = 10
+
+        /** kB/s of a transfer, below that LE is as good */
+        const val FAST_MIN_RATE = 25
+        const val RESUME_MS = 10000
+        const val CONNECT_MS = 15000
+        const val TCP_IDLE_MS = 600000
+        const val UDP_IDLE_MS = 60000
+        const val PING_MS = 30000
+        const val SOCKET_BUFFER = 65536
+        const val MAX_QUERIES = 32
+        const val TEST_MAX = 16L shl 20
+
+        fun now(): Long = System.nanoTime() / 1000000
+
+        fun closeQuietly(c: Closeable) {
+            try {
+                c.close()
+            } catch (_: IOException) {
+            }
+        }
+
+        fun codeOf(e: Exception): Int {
+            val m = e.message.toString()
+            return if (e is ConnectException && "unreach" !in m && "route" !in m) REFUSED else UNREACHABLE
+        }
+
+        /** The watch's id, and a truncated answer instead of one that is too long for a packet */
+        fun fit(query: ByteArray, answer: ByteArray): ByteArray {
+            val a = answer.copyOf(if (answer.size <= MAX_DGRAM) answer.size else 12)
+            if (answer.size > MAX_DGRAM) {
+                a[2] = (a[2].toInt() or 2).toByte()
+                a.fill(0, 4, 12)
+            }
+            a[0] = query[0]
+            a[1] = query[1]
+            return a
         }
     }
 }
