@@ -67,7 +67,7 @@ class PlacesTest {
     private fun string(id: Int) = RuntimeEnvironment.getApplication().getString(id)
 
     private fun settings() = restoration.setContent {
-        SyncTheme(dynamic = false) { SettingsPages(schema, 104.dp, {}, { Text("send") }) { onPick -> remember { SampleHost(onPick) } } }
+        SyncTheme(dynamic = false) { SettingsPages(schema, 104.dp, {}, { Text("send") }) { onPick -> remember { SampleHost(onPick = onPick) } } }
     }
 
     private fun place(text: String): Rect = compose.onNodeWithText(text).fetchSemanticsNode().boundsInRoot

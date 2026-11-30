@@ -19,15 +19,20 @@ package org.asteroidos.sync.watchmanager.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.github.takahirom.roborazzi.captureScreenRoboImage
+import java.util.TimeZone
 import org.asteroidos.sync.R
 import org.asteroidos.sync.ui.SyncTheme
 import org.asteroidos.sync.ui.TabbedPage
@@ -112,8 +117,49 @@ class WatchScreensTest(private val language: String, private val mode: String) {
     @Test
     fun connect() = page("wifi", "wifi-dialog", true) { compose.onNodeWithText(string(R.string.wm_connect_network)).performScrollTo().performClick() }
 
+    private fun zones(name: String, fontScale: Float = 1f, tabs: Boolean = false, act: () -> Unit = {}) {
+        RuntimeEnvironment.setFontScale(fontScale)
+        draw(name, act = {
+            // The names are looked up in the background
+            repeat(40) {
+                Thread.sleep(50)
+                ShadowLooper.idleMainLooper()
+                compose.mainClock.advanceTimeBy(100)
+            }
+            act()
+        }) {
+            val page = @Composable {
+                ZonesScreen(
+                    string(R.string.wm_page_timezone), sampleZones, "America/New_York", true, if (tabs) 104.dp else 16.dp, {}, {},
+                    SAMPLE_NOW, TimeZone.getTimeZone("Europe/Warsaw"),
+                )
+            }
+            if (tabs) Tabbed(WatchTab.SETTINGS) { page() } else page()
+        }
+    }
+
     @Test
-    fun zones() = page("timezone", "timezone-dialog", true) { compose.onNodeWithText(string(R.string.wm_change)).performClick() }
+    fun zones() = zones("zones", tabs = true)
+
+    @Test
+    fun zonesLargeFont() = zones("zones-large-font", 2f)
+
+    @Test
+    fun zonesSearch() = zones("zones-search") { compose.onNode(hasSetTextAction()).performTextReplacement(if (language == "pl") "niem" else "germ") }
+
+    @Test
+    fun zonesOffset() = zones("zones-offset") { compose.onNode(hasSetTextAction()).performTextReplacement("+1") }
+
+    @Test
+    fun zonesNothing() = zones("zones-nothing") { compose.onNode(hasSetTextAction()).performTextReplacement("Atlantis") }
+
+    @Test
+    fun zonesSelected() = zones("zones-selected") { compose.onNode(hasSetTextAction()).performTextReplacement("-5") }
+
+    @Test
+    fun zonesScrolled() = zones("zones-scrolled", tabs = true) {
+        compose.onNode(hasScrollToNodeAction()).performScrollToIndex(16)
+    }
 
     @Test
     fun power() = page("power", "power-dialog", true) { compose.onNodeWithText(string(R.string.wm_reboot)).performClick() }

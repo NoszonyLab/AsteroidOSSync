@@ -71,7 +71,8 @@ import org.robolectric.annotation.Config
 class FieldsTest {
     @get:Rule
     val compose = createComposeRule()
-    private val host = SampleHost()
+    // A short list: a dialog with a text field never gets idle under Robolectric
+    private val host = SampleHost(sampleZones.filter { it.id in setOf("Europe/Berlin", "Europe/Warsaw") })
 
     private fun string(id: Int) = RuntimeEnvironment.getApplication().getString(id)
 

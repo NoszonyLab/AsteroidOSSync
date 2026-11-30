@@ -35,6 +35,7 @@ private fun icon(path: String, width: Float = 2f) =
 object WatchIcons {
     val Plus = icon("M12 5v14M5 12h14", 2.2f)
     val Minus = icon("M5 12h14", 2.2f)
+    val Search = icon("M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13M15.5 15.5L20 20")
     val Check = icon("M5 13l5 5 9-11", 2.2f)
     val Cross = icon("M6 6l12 12M18 6L6 18", 2.2f)
     val Download = icon("M12 4v11M7 10l5 5 5-5M5 20h14", 2.2f)

@@ -31,7 +31,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /** A watch for the screens */
-class SampleHost(private val onPick: (Schema.Field) -> Unit = {}) : FieldHost {
+class SampleHost(zones: List<Item> = sampleZones, private val onPick: (Schema.Field) -> Unit = {}) : FieldHost {
     val set = ArrayList<Pair<String, Any>>()
     val acted = ArrayList<Pair<String, Map<String, Any?>>>()
     val picked = ArrayList<String>()
@@ -41,7 +41,7 @@ class SampleHost(private val onPick: (Schema.Field) -> Unit = {}) : FieldHost {
             "Bold Hour Bebas", "Analog Nordic", "Digital Rings",
         ).mapIndexed { i, label -> Item("%03d".format(i), label, preview = true) },
         "wallpapers" to List(6) { Item("system/$it", "Flatmesh $it", preview = true) },
-        "zones" to listOf("Europe/Berlin", "Europe/Warsaw", "Europe/Vilnius").map { Item(it, it) },
+        "zones" to zones,
         "networks" to listOf(
             Item("a", "Home", state = "connected", strength = 80, secure = true),
             Item("b", "Cafe", state = "available", strength = 40),
@@ -65,6 +65,19 @@ class SampleHost(private val onPick: (Schema.Field) -> Unit = {}) : FieldHost {
 
     override suspend fun preview(list: String, id: String): ImageBitmap = dial(id.filter { it.isDigit() }.toInt())
 }
+
+/** 30 November 2026, 18:46 UTC */
+const val SAMPLE_NOW = 1796064360000L
+
+/** Some of every region, as a watch lists them */
+val sampleZones = listOf(
+    "Africa/Cairo", "Africa/Johannesburg", "Africa/Lagos", "Africa/Nairobi", "America/Argentina/Buenos_Aires", "America/Bogota", "America/Chicago",
+    "America/Denver", "America/Halifax", "America/Los_Angeles", "America/Mexico_City", "America/New_York", "America/Sao_Paulo", "America/St_Johns",
+    "America/Toronto", "Antarctica/Vostok", "Asia/Dubai", "Asia/Kathmandu", "Asia/Kolkata", "Asia/Shanghai", "Asia/Singapore", "Asia/Tokyo",
+    "Atlantic/Azores", "Atlantic/Reykjavik", "Australia/Adelaide", "Australia/Sydney", "Europe/Berlin", "Europe/Kyiv", "Europe/Lisbon",
+    "Europe/London", "Europe/Madrid", "Europe/Paris", "Europe/Prague", "Europe/Vilnius", "Europe/Warsaw", "Indian/Maldives", "Pacific/Auckland",
+    "Pacific/Honolulu", "Etc/UTC", "Mars/Olympus_Mons",
+).map { Item(it, it) }
 
 fun dial(seed: Int): ImageBitmap {
     val bitmap = Bitmap.createBitmap(192, 192, Bitmap.Config.ARGB_8888)

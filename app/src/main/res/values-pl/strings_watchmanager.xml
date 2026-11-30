@@ -155,4 +155,22 @@
     <string name="wm_err_stalled">Wysyłanie stanęło. Przysuń zegarek i spróbuj ponownie.</string>
     <string name="wm_err_read">Nie udało się odczytać pliku.</string>
     <string name="wm_err_other">Coś poszło nie tak (%1$s).</string>
+    <string name="wm_region_africa">Afryka</string>
+    <string name="wm_region_america">Ameryka</string>
+    <string name="wm_region_antarctica">Antarktyda</string>
+    <string name="wm_region_arctic">Arktyka</string>
+    <string name="wm_region_asia">Azja</string>
+    <string name="wm_region_atlantic">Atlantyk</string>
+    <string name="wm_region_australia">Australia</string>
+    <string name="wm_region_europe">Europa</string>
+    <string name="wm_region_indian">Ocean Indyjski</string>
+    <string name="wm_region_pacific">Pacyfik</string>
+    <string name="wm_region_other">Inne nazwy</string>
+    <string name="wm_zone_search">Miasto, kraj lub UTC</string>
+    <string name="wm_zone_phone">Jak w telefonie: %1$s</string>
+    <string name="wm_tomorrow">jutro</string>
+    <string name="wm_yesterday">wczoraj</string>
+    <string name="wm_found">Znaleziono: %1$d</string>
+    <string name="wm_no_zone">Żadna strefa nie pasuje do „%1$s”. Spróbuj nazwy większego miasta w pobliżu.</string>
+    <string name="wm_clear">Wyczyść</string>
 </resources>

@@ -26,9 +26,12 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LinearWavyProgressIndicator
@@ -75,6 +78,9 @@ private const val FACE = "face.current"
 /** Pages with only one of these open as the pictures themselves */
 private val pictures = setOf(Wallpapers.KEY, FACE)
 
+/** The list whose names the phone can tell more about */
+private const val ZONES = "zones"
+
 /** Pages with values that the watch does not tell when they change */
 private val moving = setOf("time", "date", "about")
 
@@ -102,7 +108,13 @@ private fun WithFailures(manager: WatchManager, bottomSpace: Dp, content: @Compo
         manager.settings.failures.collect { snackbars.showSnackbar(resources.getString(failureText(it), it.code)) }
     }
     content()
-    SnackbarHost(snackbars, Modifier.align(Alignment.BottomCenter).padding(bottom = bottomSpace))
+    // Above the bar, and above the keyboard
+    SnackbarHost(
+        snackbars,
+        Modifier
+            .align(Alignment.BottomCenter)
+            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets(bottom = bottomSpace))),
+    )
 }
 
 /** Sets an item, after a question where the watch wants one */
@@ -226,7 +238,10 @@ fun SettingsPages(
             page != null && field != null -> key(page.id, field.key) {
                 val list = (field.type as Schema.FieldType.Item).list
                 val items by host.collect(list)
-                PicturesScreen(
+                if (list == ZONES) ZonesScreen(
+                    if (shown.direct) page.title else field.title, items, field.value as? String, known.canSet(field), bottomSpace, back,
+                    rememberPick(field, host),
+                ) else PicturesScreen(
                     if (shown.direct) page.title else field.title, list, items, field.value as? String, host, bottomSpace, back,
                     known.canSet(field), rememberPick(field, host), send.takeIf { field.key == Wallpapers.KEY && known.canSet(field) },
                 )
@@ -242,7 +257,7 @@ private class Place(val screen: Step, val page: Schema.Page?, val field: Schema.
 private fun place(schema: Schema, pageId: String?, picking: String?): Place {
     val page = schema.pages.find { it.id == pageId } ?: return Place(Step.LIST, null, null)
     // Nothing else is on these pages
-    val only = page.fields.singleOrNull()?.takeIf { it.key in pictures && it.type is Schema.FieldType.Item }
+    val only = page.fields.singleOrNull()?.takeIf { (it.type as? Schema.FieldType.Item)?.let { type -> it.key in pictures || type.list == ZONES } == true }
     if (only != null) return Place(Step.PICTURES, page, only, true)
     val field = picking?.let { schema.field(it) }?.takeIf { it.type is Schema.FieldType.Item }
     return if (field == null) Place(Step.PAGE, page, null) else Place(Step.PICTURES, page, field)

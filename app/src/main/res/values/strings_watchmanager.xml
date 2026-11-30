@@ -155,4 +155,22 @@
     <string name="wm_err_stalled">Sending did not get on. Move the watch nearer and try again.</string>
     <string name="wm_err_read">The file could not be read.</string>
     <string name="wm_err_other">Something went wrong (%1$s).</string>
+    <string name="wm_region_africa">Africa</string>
+    <string name="wm_region_america">America</string>
+    <string name="wm_region_antarctica">Antarctica</string>
+    <string name="wm_region_arctic">Arctic</string>
+    <string name="wm_region_asia">Asia</string>
+    <string name="wm_region_atlantic">Atlantic</string>
+    <string name="wm_region_australia">Australia</string>
+    <string name="wm_region_europe">Europe</string>
+    <string name="wm_region_indian">Indian Ocean</string>
+    <string name="wm_region_pacific">Pacific</string>
+    <string name="wm_region_other">Other names</string>
+    <string name="wm_zone_search">City, country or offset</string>
+    <string name="wm_zone_phone">Same as the phone: %1$s</string>
+    <string name="wm_tomorrow">tomorrow</string>
+    <string name="wm_yesterday">yesterday</string>
+    <string name="wm_found">Found: %1$d</string>
+    <string name="wm_no_zone">No time zone matches “%1$s”. Try the name of a larger city nearby.</string>
+    <string name="wm_clear">Clear</string>
 </resources>
