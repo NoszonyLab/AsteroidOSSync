@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="backup">Kopia ustawień w Androidzie</string>
+    <string name="backup_on">Gdy kopia zapasowa Androida jest włączona, Android kopiuje przełączniki tej aplikacji i Twoje wybory dla powiadomień na Twoje konto i na nowy telefon. Nigdy zegarka, miejsca i klucza pogody ani danych o zdrowiu.</string>
+    <string name="backup_off">Nic nie jest kopiowane, a nowy telefon trzeba ustawić od zera. Jeśli było włączone, Android usunie kopię tego telefonu przy najbliższym tworzeniu kopii. Kopie z innego telefonu lub ze starszej wersji aplikacji mogą zostać, dopóki nie usuniesz ich w ustawieniach kopii zapasowej Androida.</string>
+</resources>

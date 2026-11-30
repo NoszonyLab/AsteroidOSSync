@@ -52,6 +52,7 @@ import org.asteroidos.sync.R;
 import org.asteroidos.sync.asteroid.AsteroidBleManager;
 import org.asteroidos.sync.asteroid.IAsteroidDevice;
 import org.asteroidos.sync.asteroid.PriorityOwners;
+import org.asteroidos.sync.backup.SettingsBackup;
 import org.asteroidos.sync.connectivity.IConnectivityService;
 import org.asteroidos.sync.connectivity.IService;
 import org.asteroidos.sync.connectivity.IServiceCallback;
@@ -436,6 +437,8 @@ public class SynchronizationService extends Service implements IAsteroidDevice, 
 
         ContextCompat.registerReceiver(this, mBtStateReceiver,
                 new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), ContextCompat.RECEIVER_EXPORTED);
+
+        SettingsBackup.watch(this);
 
         handleConnect();
         updateNotification();

@@ -50,6 +50,7 @@ object SyncIcons {
     val Call = icon("M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A15 15 0 0 1 3 6a2 2 0 0 1 2-2M15 4a5 5 0 0 1 5 5")
     val Globe = icon("M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M3 12h18M12 3c5 5 5 13 0 18c-5-5-5-13 0-18")
     val Fast = icon("M13 3L5 14h6l-1 7 8-11h-6z")
+    val Backup = icon("M7 18a4 4 0 0 1 0-8 5.5 5.5 0 0 1 10.6 1.2A3.5 3.5 0 0 1 17.5 18M12 21v-8M9 15.5l3-3 3 3")
     val Bluetooth = icon("M7 7l10 10-5 4V3l5 4L7 17")
     val Key = icon("M8 11a4 4 0 1 0 0 8a4 4 0 1 0 0-8M11 12l8-8M16 7l3 3")
     val Watch = icon("M12 6a6 6 0 1 0 0 12a6 6 0 1 0 0-12M9 6l.7-4h4.6l.7 4M9 18l.7 4h4.6l.7-4")

@@ -122,6 +122,19 @@ class ScreensTest(private val language: String, private val mode: String, privat
     }) { Device(ConnectionState.STATUS_CONNECTED) }
 
     @Test
+    fun backupOff() = draw("main-backup-off", {
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithText(string(R.string.backup)).performScrollTo()
+    }) { Device(ConnectionState.STATUS_CONNECTED) }
+
+    @Test
+    fun backupOn() = draw("main-backup-on", {
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithText(string(R.string.backup)).performScrollTo().performClick()
+        compose.onNodeWithText(string(R.string.backup)).performScrollTo()
+    }) { Device(ConnectionState.STATUS_CONNECTED) }
+
+    @Test
     fun connectedDynamic() = draw("main-$DYNAMIC") { Device(ConnectionState.STATUS_CONNECTED) }
 
     @Test

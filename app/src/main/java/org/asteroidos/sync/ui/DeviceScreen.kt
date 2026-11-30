@@ -74,6 +74,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.asteroidos.sync.R
 import org.asteroidos.sync.asteroid.IAsteroidDevice.ConnectionState
+import org.asteroidos.sync.backup.SettingsBackup
 import org.asteroidos.sync.connectivity.InternetService
 import org.asteroidos.sync.connectivity.SilentModeService
 import org.asteroidos.sync.connectivity.TimeService
@@ -333,7 +334,8 @@ private fun Switches() {
         InternetService.PREFS_NAME, InternetService.PREF_ENABLED, InternetService.PREF_ENABLED_DEFAULT
     )
     var fast by rememberSwitch(InternetService.PREFS_NAME, RfcommPath.PREF_FAST, RfcommPath.PREF_FAST_DEFAULT)
-    val count = if (InternetService.isSupported()) 5 else 3
+    var backup by rememberSwitch(SettingsBackup.PREFS_NAME, SettingsBackup.PREF_ENABLED, SettingsBackup.PREF_ENABLED_DEFAULT)
+    val count = if (InternetService.isSupported()) 6 else 4
     Segments {
         SwitchRow(0, count, stringResource(R.string.synchronize_time), time, { time = it }, SyncIcons.Clock)
         SwitchRow(1, count, stringResource(R.string.switch_phone_notifications), silence, { silence = it }, SyncIcons.Silence)
@@ -345,5 +347,9 @@ private fun Switches() {
                 stringResource(R.string.share_internet_fast_summary)
             )
         }
+        SwitchRow(
+            count - 1, count, stringResource(R.string.backup), backup, { backup = it }, SyncIcons.Backup,
+            stringResource(if (backup) R.string.backup_on else R.string.backup_off)
+        )
     }
 }

@@ -37,6 +37,7 @@ import org.asteroidos.sync.NotificationPreferences
 import org.asteroidos.sync.NotificationPreferences.NotificationOption
 import org.asteroidos.sync.R
 import org.asteroidos.sync.asteroid.IAsteroidDevice.ConnectionState
+import org.asteroidos.sync.backup.SettingsBackup
 import org.asteroidos.sync.connectivity.InternetService
 import org.asteroidos.sync.connectivity.SilentModeService
 import org.asteroidos.sync.connectivity.TimeService
@@ -90,6 +91,9 @@ class BehaviourTest {
 
     @Test
     fun internet() = flip(R.string.share_internet, InternetService.PREFS_NAME, InternetService.PREF_ENABLED, false)
+
+    @Test
+    fun backup() = flip(R.string.backup, SettingsBackup.PREFS_NAME, SettingsBackup.PREF_ENABLED, false)
 
     @Test
     fun fastPath() = flip(R.string.share_internet_fast, InternetService.PREFS_NAME, RfcommPath.PREF_FAST, true)

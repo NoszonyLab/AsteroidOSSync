@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="backup">Back up settings with Android</string>
+    <string name="backup_on">When Android\'s backup is on, it copies the switches of this app and your choices for notifications to your account and to a new phone. Never the watch, the place and key for the weather, or health data.</string>
+    <string name="backup_off">Nothing is copied, and a new phone has to be set up from scratch. If this was on, Android deletes this phone\'s copy the next time it makes backups. Copies made by another phone or by an older version of the app can stay until you delete them in Android\'s backup settings.</string>
+</resources>

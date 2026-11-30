@@ -1,2 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<full-backup-content />
+<!-- No files: the settings go by SettingsBackupAgent. Where something is included, everything else is not. -->
+<full-backup-content>
+    <include domain="file" path="nothing" />
+</full-backup-content>
