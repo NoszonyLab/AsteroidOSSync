@@ -42,6 +42,8 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
+            // What Robolectric and Compose leave in a process would be found by the next class
+            it.setForkEvery(1)
             it.systemProperty("robolectric.graphicsMode", "NATIVE")
             it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
             // Draws the screens into build/outputs/roborazzi

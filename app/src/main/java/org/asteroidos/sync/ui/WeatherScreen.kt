@@ -24,6 +24,13 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,6 +48,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -183,6 +191,7 @@ private fun weatherMap(context: Context): MapView {
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun WeatherScreen(
     automatic: Boolean,
@@ -194,6 +203,7 @@ fun WeatherScreen(
     map: @Composable () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
+    val scheme = MaterialTheme.motionScheme
     var keyOpen by rememberSaveable { mutableStateOf(false) }
     Page {
         Box(Modifier.fillMaxSize()) {
@@ -206,7 +216,11 @@ fun WeatherScreen(
                     .windowInsetsTopHeight(WindowInsets.statusBars)
             )
             // The middle of the map is what is saved
-            if (!automatic) PositionMark(Modifier.align(Alignment.Center))
+            AnimatedVisibility(
+                !automatic, Modifier.align(Alignment.Center),
+                fadeIn(scheme.defaultEffectsSpec()) + scaleIn(scheme.defaultSpatialSpec()),
+                fadeOut(scheme.fastEffectsSpec()) + scaleOut(scheme.defaultSpatialSpec())
+            ) { PositionMark() }
             Row(
                 Modifier
                     .screenInsets()
@@ -242,10 +256,13 @@ fun WeatherScreen(
                     .fillMaxWidth(),
                 RoundedCornerShape(40.dp), colors.surfaceContainer
             ) {
-                Column(Modifier.padding(12.dp), Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.padding(12.dp)) {
                     SwitchRow(0, 1, stringResource(R.string.synchronize_weather), automatic, onAutomatic)
-                    if (!automatic)
-                        BigButton(onUseArea) { Text(stringResource(R.string.use_this_area)) }
+                    AnimatedVisibility(
+                        !automatic,
+                        enter = fadeIn(scheme.defaultEffectsSpec()) + expandVertically(scheme.defaultSpatialSpec()),
+                        exit = fadeOut(scheme.fastEffectsSpec()) + shrinkVertically(scheme.defaultSpatialSpec())
+                    ) { BigButton(onUseArea, Modifier.padding(top = 8.dp)) { Text(stringResource(R.string.use_this_area)) } }
                 }
             }
         }

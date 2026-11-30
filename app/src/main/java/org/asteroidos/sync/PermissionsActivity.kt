@@ -31,7 +31,6 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -49,8 +48,10 @@ import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import kotlinx.coroutines.launch
 import org.asteroidos.sync.services.NLService
+import org.asteroidos.sync.ui.Move
 import org.asteroidos.sync.ui.PermissionRow
 import org.asteroidos.sync.ui.PermissionsScreen
+import org.asteroidos.sync.ui.ScreenHost
 import org.asteroidos.sync.ui.SyncTheme
 import org.asteroidos.sync.ui.UnsupportedScreen
 import org.asteroidos.sync.ui.WelcomeScreen
@@ -130,14 +131,19 @@ class PermissionsActivity : ComponentActivity() {
         }
     }
 
+    private enum class Step { WELCOME, PERMISSIONS }
+
     @Composable
     private fun Intro() {
-        var welcomed by rememberSaveable { mutableStateOf(false) }
-        if (!welcomed) {
-            WelcomeScreen { welcomed = true }
-            return
-        }
-        BackHandler { welcomed = false }
+        var step by rememberSaveable { mutableStateOf(Step.WELCOME) }
+        ScreenHost(
+            step, { _, to -> if (to == Step.PERMISSIONS) Move.FORWARD else Move.BACK },
+            back = Step.WELCOME.takeIf { step == Step.PERMISSIONS }, onBack = { step = Step.WELCOME }
+        ) { if (it == Step.WELCOME) WelcomeScreen { step = Step.PERMISSIONS } else Permissions() }
+    }
+
+    @Composable
+    private fun Permissions() {
         val snackbars = remember { SnackbarHostState() }
         val scope = rememberCoroutineScope()
         val hasDevice = remember {

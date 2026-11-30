@@ -22,6 +22,8 @@ import android.content.Context
 import android.content.pm.PackageManager
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -42,6 +44,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -164,7 +167,7 @@ fun NotificationsScreen(
             }
             if (apps != null) itemsIndexed(apps, { _, app -> app.packageName }) { index, app ->
                 AppCard(
-                    app, index, apps.size, open == app.packageName,
+                    entryMotion(), app, index, apps.size, open == app.packageName,
                     { open = if (open == app.packageName) null else app.packageName }
                 ) { onPick(app, it) }
             }
@@ -172,17 +175,22 @@ fun NotificationsScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun AppCard(
-    app: AppEntry, index: Int, count: Int, expanded: Boolean, onToggle: () -> Unit, onPick: (NotificationOption) -> Unit
+    modifier: Modifier, app: AppEntry, index: Int, count: Int, expanded: Boolean, onToggle: () -> Unit, onPick: (NotificationOption) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     var picked by remember(app) { mutableStateOf(app.option) }
-    val top = if (expanded) 28.dp else if (index == 0) 24.dp else 6.dp
-    val bottom = if (expanded) 28.dp else if (index == count - 1) 24.dp else 6.dp
+    val scheme = MaterialTheme.motionScheme
+    val top by animateDpAsState(if (expanded) 28.dp else if (index == 0) 24.dp else 6.dp, scheme.fastSpatialSpec())
+    val bottom by animateDpAsState(if (expanded) 28.dp else if (index == count - 1) 24.dp else 6.dp, scheme.fastSpatialSpec())
+    val color by animateColorAsState(
+        if (expanded) colors.secondaryContainer.copy(alpha = 0.6f) else colors.surfaceBright, scheme.defaultEffectsSpec()
+    )
     Surface(
-        Modifier.fillMaxWidth(), RoundedCornerShape(top, top, bottom, bottom),
-        if (expanded) colors.secondaryContainer.copy(alpha = 0.6f) else colors.surfaceBright, colors.onSurface
+        modifier.fillMaxWidth(), RoundedCornerShape(top.coerceAtLeast(0.dp), top.coerceAtLeast(0.dp), bottom.coerceAtLeast(0.dp), bottom.coerceAtLeast(0.dp)),
+        color, colors.onSurface
     ) {
         Column {
             val option = stringResource(picked.title)

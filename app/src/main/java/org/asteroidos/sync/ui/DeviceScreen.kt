@@ -18,6 +18,14 @@
 
 package org.asteroidos.sync.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,10 +48,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,6 +90,7 @@ class DeviceActions(
     val weather: () -> Unit = {}
 )
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun DeviceScreen(
     name: String,
@@ -86,31 +99,65 @@ fun DeviceScreen(
     actions: DeviceActions,
     bottomSpace: Dp = 16.dp
 ) {
+    val scheme = MaterialTheme.motionScheme
     Page {
-        val connected = status == ConnectionState.STATUS_CONNECTED
-        Column(
-            Modifier
-                .fillMaxSize()
-                .screenInsets()
-                .padding(horizontal = 16.dp)
-                .then(if (connected) Modifier.verticalScroll(rememberScrollState()) else Modifier)
-                .padding(top = 8.dp, bottom = bottomSpace),
-            Arrangement.spacedBy(12.dp)
-        ) {
-            Header(name, actions.unpair)
-            when (status) {
-                ConnectionState.STATUS_CONNECTED -> Connected(battery, actions)
-                ConnectionState.STATUS_CONNECTING -> Connecting()
-                ConnectionState.STATUS_DISCONNECTED -> Disconnected(actions.connect)
+        SharedTransitionLayout {
+            // Around the whole body: one of them scrolls, the others fill the height
+            AnimatedContent(
+                status,
+                transitionSpec = { fadeIn(scheme.defaultEffectsSpec()) togetherWith fadeOut(scheme.fastEffectsSpec()) using null }
+            ) { shown ->
+                val motion = remember(this@SharedTransitionLayout, this, scheme) { StateMotion(this@SharedTransitionLayout, this, scheme) }
+                val connected = shown == ConnectionState.STATUS_CONNECTED
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .screenInsets()
+                        .padding(horizontal = 16.dp)
+                        .then(if (connected) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                        .padding(top = 8.dp, bottom = bottomSpace),
+                    Arrangement.spacedBy(12.dp)
+                ) {
+                    CompositionLocalProvider(LocalStateMotion provides motion) {
+                        Header(name, actions.unpair)
+                        when (shown) {
+                            ConnectionState.STATUS_CONNECTED -> Connected(battery, actions)
+                            ConnectionState.STATUS_CONNECTING -> Connecting()
+                            ConnectionState.STATUS_DISCONNECTED -> Disconnected(actions.connect)
+                        }
+                    }
+                }
             }
         }
     }
 }
 
+/** Parts that the connection states have in common go over from one to the other */
+private class StateMotion(
+    private val shared: SharedTransitionScope,
+    private val visibility: AnimatedVisibilityScope,
+    private val scheme: MotionScheme
+) {
+    @Composable
+    fun part(modifier: Modifier, key: String): Modifier = with(shared) {
+        modifier.sharedBounds(
+            rememberSharedContentState(key), visibility,
+            enter = fadeIn(scheme.defaultEffectsSpec()), exit = fadeOut(scheme.fastEffectsSpec()),
+            boundsTransform = { _, _ -> scheme.defaultSpatialSpec() }
+        )
+    }
+}
+
+private val LocalStateMotion = compositionLocalOf<StateMotion?> { null }
+
+@Composable
+private fun Modifier.part(key: String) = LocalStateMotion.current?.part(this, key) ?: this
+
 @Composable
 private fun Header(name: String, onUnpair: () -> Unit) {
     Row(
         Modifier
+            .part("header")
             .fillMaxWidth()
             .heightIn(min = 56.dp)
             .padding(start = 8.dp),
@@ -144,6 +191,7 @@ private fun ColumnScope.Connecting() {
     ) {
         Box(
             Modifier
+                .part("picture")
                 .size(280.dp)
                 .clip(CircleShape)
                 .background(colors.secondaryContainer),
@@ -172,7 +220,7 @@ private fun ColumnScope.Disconnected(onConnect: () -> Unit) {
         WatchPicture(
             body = colors.surfaceContainerHighest, ring = colors.surfaceContainer,
             dial = colors.onSurfaceVariant, hands = colors.surfaceContainerHighest,
-            modifier = Modifier.size(240.dp), crossed = true
+            modifier = Modifier.part("picture").size(240.dp), crossed = true
         )
         FittingText(
             stringResource(R.string.disconnected), MaterialTheme.typography.displayMedium,
@@ -232,6 +280,7 @@ private fun Badge(icon: ImageVector, shape: Shape, container: Color, content: Co
 private fun BatteryCard(battery: Int?, onDisconnect: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val strong = if (colors.isDark) colors.primary else colors.onHero
+    val level by animateFloatAsState((battery ?: 0) / 100f, MaterialTheme.motionScheme.slowSpatialSpec())
     Surface(
         Modifier.fillMaxWidth(), RoundedCornerShape(44.dp), colors.hero, colors.onHero
     ) {
@@ -245,12 +294,12 @@ private fun BatteryCard(battery: Int?, onDisconnect: () -> Unit) {
                 WatchPicture(
                     body = strong, ring = colors.hero, dial = strong,
                     hands = if (colors.isDark) colors.onPrimary else colors.hero,
-                    modifier = Modifier.size(116.dp)
+                    modifier = Modifier.part("picture").size(116.dp)
                 )
             }
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                 LinearWavyProgressIndicator(
-                    { (battery ?: 0) / 100f },
+                    { level.coerceIn(0f, 1f) },
                     Modifier.weight(1f),
                     color = strong,
                     trackColor = strong.copy(alpha = 0.25f),

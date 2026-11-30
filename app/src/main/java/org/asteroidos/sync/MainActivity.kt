@@ -28,7 +28,6 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -38,31 +37,36 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
 import org.asteroidos.sync.asteroid.IAsteroidDevice.ConnectionState
 import org.asteroidos.sync.services.SynchronizationService
 import org.asteroidos.sync.ui.DeviceActions
 import org.asteroidos.sync.ui.DeviceScreen
+import org.asteroidos.sync.ui.Move
 import org.asteroidos.sync.ui.NotificationsScreen
 import org.asteroidos.sync.ui.ScanScreen
+import org.asteroidos.sync.ui.ScreenHost
 import org.asteroidos.sync.ui.SyncTheme
 import org.asteroidos.sync.ui.TabbedPage
 import org.asteroidos.sync.ui.WatchTab
 import org.asteroidos.sync.ui.WeatherScreen
+import org.asteroidos.sync.ui.whileActive
+import org.asteroidos.sync.watchmanager.android.WatchManager
 import org.asteroidos.sync.watchmanager.ui.AppsTab
+import org.asteroidos.sync.watchmanager.ui.CropPage
 import org.asteroidos.sync.watchmanager.ui.FacesTab
 import org.asteroidos.sync.watchmanager.ui.Pickers
 import org.asteroidos.sync.watchmanager.ui.SettingsTab
-import org.asteroidos.sync.watchmanager.ui.WithCrop
 import org.asteroidos.sync.watchmanager.ui.rememberPickers
 
 class MainActivity : ComponentActivity() {
-    private enum class Screen { MAIN, NOTIFICATIONS, WEATHER }
+    /** In the order in which they lead on */
+    private enum class Screen { SCAN, WATCH, NOTIFICATIONS, WEATHER, CROP }
 
     private val model by viewModels<MainViewModel>()
     private val serviceIntent by lazy { Intent(this, SynchronizationService::class.java) }
@@ -100,54 +104,84 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun Content() {
-        var screen by rememberSaveable { mutableStateOf(Screen.MAIN) }
-        BackHandler(screen != Screen.MAIN) { screen = Screen.MAIN }
-        val holder = rememberSaveableStateHolder()
-        when {
-            screen == Screen.NOTIFICATIONS -> NotificationsScreen { screen = Screen.MAIN }
-            screen == Screen.WEATHER -> WeatherScreen { screen = Screen.MAIN }
-            model.hasDevice -> {
-                val pickers = rememberPickers()
-                // What is left for another screen is there as it was
-                holder.SaveableStateProvider(Screen.MAIN.name) { WithCrop { Watch(pickers, { holder.removeState(Screen.MAIN.name) }) { screen = it } } }
+        var chosen by rememberSaveable { mutableStateOf<Screen?>(null) }
+        val manager = WatchManager.of(this)
+        val picture by manager.picture.collectAsState()
+        val pickers = rememberPickers()
+        val screen = chosen ?: when {
+            !model.hasDevice -> Screen.SCAN
+            picture != null -> Screen.CROP
+            else -> Screen.WATCH
+        }
+        val leave = {
+            if (chosen != null) chosen = null else manager.picture.value = null
+        }
+        ScreenHost(
+            screen,
+            { from, to -> if (Screen.CROP in listOf(from, to)) (if (to == Screen.CROP) Move.UP else Move.DOWN) else if (to > from) Move.FORWARD else Move.BACK },
+            back = when (screen) {
+                Screen.NOTIFICATIONS, Screen.WEATHER -> if (!model.hasDevice) Screen.SCAN else if (picture != null) Screen.CROP else Screen.WATCH
+                Screen.CROP -> Screen.WATCH
+                else -> null
+            },
+            onBack = leave,
+            // Another watch begins at the beginning
+            keep = { it == Screen.WATCH && model.hasDevice }
+        ) {
+            when (it) {
+                Screen.SCAN -> {
+                    val found = whileActive(model.found.toList())
+                    ScanScreen(
+                        found.map { watch -> watch.name }, whileActive(model.scanning), ::scan, model::stopScan,
+                        { index -> found[index].device.address }
+                    ) { index -> model.select(found[index]) }
+                }
+                Screen.WATCH -> Watch(pickers) { next -> chosen = next }
+                Screen.NOTIFICATIONS -> NotificationsScreen(leave)
+                Screen.WEATHER -> WeatherScreen(leave)
+                Screen.CROP -> CropPage()
             }
-            else -> ScanScreen(
-                model.found.map { it.name }, model.scanning, ::scan, model::stopScan
-            ) { model.select(model.found[it]) }
         }
         if (model.locationMissing) LocationDialog()
     }
 
     @Composable
-    private fun Watch(pickers: Pickers, forget: () -> Unit, onScreen: (Screen) -> Unit) {
+    private fun Watch(pickers: Pickers, onScreen: (Screen) -> Unit) {
         var chosen by rememberSaveable { mutableStateOf(WatchTab.WATCH) }
-        val tabs = if (model.status == ConnectionState.STATUS_CONNECTED) model.tabs else setOf(WatchTab.WATCH)
+        val name = whileActive(model.name)
+        val status = whileActive(model.status)
+        val battery = whileActive(model.battery)
+        val tabs = whileActive(if (status == ConnectionState.STATUS_CONNECTED) model.tabs else setOf(WatchTab.WATCH))
         val tab = if (chosen in tabs) chosen else WatchTab.WATCH
-        BackHandler(tab != WatchTab.WATCH) { chosen = WatchTab.WATCH }
-        val holder = rememberSaveableStateHolder()
         TabbedPage(tabs, tab, { chosen = it }) { bottomSpace ->
-            holder.SaveableStateProvider(tab.name) { when (tab) {
-                WatchTab.WATCH -> DeviceScreen(
-                    model.name, model.status, model.battery,
-                    DeviceActions(
-                        connect = model::connect,
-                        disconnect = model::disconnect,
-                        unpair = {
-                            forget()
-                            model.unpair()
-                            scan()
-                        },
-                        find = { findWatch() },
-                        screenshot = { sendToServices(Intent("org.asteroidos.sync.SCREENSHOT_REQUEST_LISTENER")) },
-                        notifications = { onScreen(Screen.NOTIFICATIONS) },
-                        weather = { onScreen(Screen.WEATHER) }
-                    ),
-                    bottomSpace
-                )
-                WatchTab.FACES -> FacesTab(bottomSpace)
-                WatchTab.APPS -> AppsTab(bottomSpace, pickers.choosePackage)
-                WatchTab.SETTINGS -> SettingsTab(bottomSpace, pickers.choosePicture)
-            } }
+            ScreenHost(
+                tab, { from, to -> if (to > from) Move.FORWARD else Move.BACK },
+                back = WatchTab.WATCH.takeIf { tab != WatchTab.WATCH }, onBack = { chosen = WatchTab.WATCH }
+            ) {
+                when (it) {
+                    WatchTab.WATCH -> DeviceScreen(
+                        name, status, battery,
+                        DeviceActions(
+                            connect = model::connect,
+                            disconnect = model::disconnect,
+                            unpair = {
+                                model.unpair()
+                                scan()
+                            },
+                            find = { findWatch() },
+                            screenshot = { sendToServices(Intent("org.asteroidos.sync.SCREENSHOT_REQUEST_LISTENER")) },
+                            notifications = { onScreen(Screen.NOTIFICATIONS) },
+                            weather = { onScreen(Screen.WEATHER) }
+                        ),
+                        bottomSpace
+                    )
+                    WatchTab.FACES -> FacesTab(bottomSpace)
+                    WatchTab.APPS -> AppsTab(bottomSpace, pickers.choosePackage)
+                    WatchTab.SETTINGS -> SettingsTab(bottomSpace, pickers.choosePicture) {
+                        if (WatchTab.FACES in tabs) chosen = WatchTab.FACES
+                    }
+                }
+            }
         }
     }
 
