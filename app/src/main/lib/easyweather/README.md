@@ -14,7 +14,9 @@ in `app/build.gradle.kts` from Maven Central.
 
 Changes from upstream: `android.support.annotation.NonNull` was migrated to
 `androidx.annotation.NonNull` (this app is AndroidX), and `ApiClient` only
-enables OkHttp request logging in debuggable builds. The upstream `res/` and
+enables OkHttp request logging in debuggable builds. `Main` has `feels_like`,
+`Sys` has `pod`, and `rain` of `WeatherResponseModel` is the object that the API
+sends. The upstream `res/` and
 `AndroidManifest.xml` were intentionally not vendored (the code references
 neither, and the library's `app_name` string would collide with the app's).
 

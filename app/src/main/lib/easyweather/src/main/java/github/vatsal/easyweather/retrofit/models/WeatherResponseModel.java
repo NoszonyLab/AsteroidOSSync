@@ -32,7 +32,7 @@ public class WeatherResponseModel implements Serializable {
 
     private Weather[] weather;
 
-    private String rain;
+    private Rain rain;
 
     private Main main;
 
@@ -116,11 +116,11 @@ public class WeatherResponseModel implements Serializable {
         this.weather = weather;
     }
 
-    public String getRain() {
+    public Rain getRain() {
         return rain;
     }
 
-    public void setRain(String rain) {
+    public void setRain(Rain rain) {
         this.rain = rain;
     }
 

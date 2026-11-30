@@ -68,6 +68,8 @@ public class AsteroidUUIDS {
     public static final UUID WEATHER_IDS_CHAR           = UUID.fromString("00008002-0000-0000-0000-00A57E401D05");
     public static final UUID WEATHER_MIN_TEMPS_CHAR     = UUID.fromString("00008003-0000-0000-0000-00A57E401D05");
     public static final UUID WEATHER_MAX_TEMPS_CHAR     = UUID.fromString("00008004-0000-0000-0000-00A57E401D05");
+    public static final UUID WEATHER_NOW_CHAR           = UUID.fromString("00008005-0000-0000-0000-00A57E401D05");
+    public static final UUID WEATHER_HOURS_CHAR         = UUID.fromString("00008006-0000-0000-0000-00A57E401D05");
 
     // Notification Service
     public static final UUID NOTIFICATION_SERVICE_UUID  = UUID.fromString("00009071-0000-0000-0000-00A57E401D05");

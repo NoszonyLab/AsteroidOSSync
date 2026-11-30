@@ -21,6 +21,8 @@ public class Sys {
 
     private String country;
 
+    private String pod;
+
     public String getMessage() {
         return message;
     }
@@ -67,6 +69,15 @@ public class Sys {
 
     public void setCountry(String country) {
         this.country = country;
+    }
+
+    /** Part of the day of a forecast: d or n */
+    public String getPod() {
+        return pod;
+    }
+
+    public void setPod(String pod) {
+        this.pod = pod;
     }
 
     @Override

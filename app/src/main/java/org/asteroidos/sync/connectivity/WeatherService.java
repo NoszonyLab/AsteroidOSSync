@@ -29,6 +29,8 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.location.Location;
 import android.location.LocationManager;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.preference.PreferenceManager;
 import android.util.Log;
@@ -42,14 +44,20 @@ import org.asteroidos.sync.utils.AsteroidUUIDS;
 import org.osmdroid.config.Configuration;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Calendar;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.TimeZone;
 import java.util.UUID;
 
 import github.vatsal.easyweather.Helper.ForecastCallback;
+import github.vatsal.easyweather.Helper.WeatherCallback;
 import github.vatsal.easyweather.WeatherMap;
 import github.vatsal.easyweather.retrofit.models.ForecastResponseModel;
 import github.vatsal.easyweather.retrofit.models.List;
+import github.vatsal.easyweather.retrofit.models.WeatherResponseModel;
 
 public class WeatherService implements IConnectivityService {
 
@@ -81,6 +89,38 @@ public class WeatherService implements IConnectivityService {
 
     private String mOwmKey;
 
+    /** What the last answer was made into, for a watch that connects again before it is old */
+    private static final class Answer {
+        final long time = SystemClock.elapsedRealtime();
+        final int day = dayOfTimestamp(System.currentTimeMillis() / 1000);
+        final String zone = TimeZone.getDefault().getID();
+        final Object place;
+        final Map<UUID, byte[]> days = new LinkedHashMap<>();
+        @Nullable
+        byte[] now;
+        @Nullable
+        byte[][] hours;
+
+        Answer(Object place) {
+            this.place = place;
+        }
+
+        boolean isFresh(Object place, boolean withNow) {
+            return SystemClock.elapsedRealtime() - time < AlarmManager.INTERVAL_HALF_HOUR
+                    && day == dayOfTimestamp(System.currentTimeMillis() / 1000)
+                    && zone.equals(TimeZone.getDefault().getID())
+                    && this.place.equals(place) && (now != null || !withNow);
+        }
+    }
+
+    /** After initialize() of the BLE manager, where writing loses the bond */
+    private static final long RESEND_DELAY_MS = 3000;
+
+    private final Handler mHandler = new Handler(Looper.getMainLooper());
+    private final Runnable mResend = this::resend;
+    @Nullable
+    private Answer mAnswer;
+
     public WeatherService(Context ctx, IAsteroidDevice device) {
         mDevice = device;
         mCtx = ctx;
@@ -96,7 +136,13 @@ public class WeatherService implements IConnectivityService {
     @Override
     public void sync() {
         if (mSReceiver == null) {
-            updateWeather();
+            long next = SystemClock.elapsedRealtime() + AlarmManager.INTERVAL_HALF_HOUR;
+            if (mAnswer != null && mAnswer.isFresh(place(), hasNow())) {
+                next = mAnswer.time + AlarmManager.INTERVAL_HALF_HOUR;
+                mHandler.postDelayed(mResend, RESEND_DELAY_MS);
+            } else {
+                updateWeather();
+            }
 
             // Register a broadcast handler to use for the alarm Intent
             mSReceiver = new WeatherSyncReqReceiver();
@@ -110,13 +156,13 @@ public class WeatherService implements IConnectivityService {
             mAlarmPendingIntent = PendingIntent.getBroadcast(mCtx, 0, alarmIntent, PendingIntent.FLAG_IMMUTABLE);
             mAlarmMgr = (AlarmManager) mCtx.getSystemService(Context.ALARM_SERVICE);
             mAlarmMgr.setInexactRepeating(AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                    SystemClock.elapsedRealtime() + AlarmManager.INTERVAL_HALF_HOUR,
-                    AlarmManager.INTERVAL_HALF_HOUR, mAlarmPendingIntent);
+                    next, AlarmManager.INTERVAL_HALF_HOUR, mAlarmPendingIntent);
         }
     }
 
     @Override
     public void unsync() {
+        mHandler.removeCallbacks(mResend);
         if (mSReceiver != null) {
             try {
                 mCtx.unregisterReceiver(mSReceiver);
@@ -220,7 +266,7 @@ public class WeatherService implements IConnectivityService {
                 persistLocation = false;
             }
         }
-        updateWeather(mLatitude, mLongitude);
+        fetch(mLatitude, mLongitude);
 
         if (persistLocation) {
             SharedPreferences.Editor editor = mSettings.edit();
@@ -234,14 +280,78 @@ public class WeatherService implements IConnectivityService {
         return -0.000001f < coord && coord < 0.000001f;
     }
 
-    private void updateWeather(float latitude, float longitude) {
+    private boolean hasNow() {
+        return mDevice.has(AsteroidUUIDS.WEATHER_NOW_CHAR) && mDevice.has(AsteroidUUIDS.WEATHER_HOURS_CHAR);
+    }
+
+    /** What an answer depends on: the key, and where the weather is of, roughly if it follows the phone */
+    private Object place() {
+        String key = mSettings.getString(PREFS_OWM_API_KEY, PREFS_OWM_API_KEY_DEFAULT);
+        if (mSettings.getBoolean(PREFS_SYNC_WEATHER, PREFS_SYNC_WEATHER_DEFAULT)) {
+            Location location = getLastKnownLocation(mCtx);
+            return location == null ? Arrays.asList(key)
+                    : Arrays.asList(key, Math.round(location.getLatitude() * 10), Math.round(location.getLongitude() * 10));
+        }
+        return Arrays.asList(key, mSettings.getFloat(PREFS_LATITUDE, PREFS_LATITUDE_DEFAULT),
+                mSettings.getFloat(PREFS_LONGITUDE, PREFS_LONGITUDE_DEFAULT));
+    }
+
+    private void resend() {
+        if (mAnswer == null)
+            return;
+        if (mDevice.getBluetoothDevice() == null) { // not ready yet
+            mHandler.postDelayed(mResend, RESEND_DELAY_MS);
+            return;
+        }
+        mAnswer.days.forEach((uuid, value) -> mDevice.send(uuid, value, this));
+        sendNow(mAnswer);
+    }
+
+    private void sendNow(Answer answer) {
+        if (!hasNow())
+            return;
+        if (answer.now != null)
+            mDevice.send(AsteroidUUIDS.WEATHER_NOW_CHAR, answer.now, this);
+        if (answer.hours != null)
+            for (byte[] step : answer.hours)
+                mDevice.send(AsteroidUUIDS.WEATHER_HOURS_CHAR, step, this);
+    }
+
+    /** The current weather; only for a watch that takes it. The steps are sent also without it. */
+    private void fetchNow(WeatherMap weatherMap, float latitude, float longitude, ForecastResponseModel forecast, Answer answer) {
+        weatherMap.getLocationWeather(String.valueOf(latitude), String.valueOf(longitude), new WeatherCallback() {
+            private void send(@Nullable WeatherResponseModel response) {
+                answer.now = WeatherMessages.now(response);
+                answer.hours = WeatherMessages.hours(forecast, response, System.currentTimeMillis() / 1000);
+                sendNow(answer);
+            }
+
+            @Override
+            public void success(WeatherResponseModel response) {
+                send(response);
+            }
+
+            @Override
+            public void failure(String message) {
+                Log.e("WeatherService", "Could not get the current weather from owm");
+                send(null);
+            }
+        });
+    }
+
+    private void fetch(float latitude, float longitude) {
         mOwmKey = mSettings.getString(PREFS_OWM_API_KEY, PREFS_OWM_API_KEY_DEFAULT);
 
+        Object place = place();
         WeatherMap weatherMap = new WeatherMap(mCtx, mOwmKey);
         weatherMap.getLocationForecast(String.valueOf(latitude), String.valueOf(longitude), new ForecastCallback() {
             @Override
             public void success(ForecastResponseModel response) {
                 List[] l = response.getList();
+                if (l == null || response.getCity() == null) {
+                    failure(null);
+                    return;
+                }
                 String cityName = response.getCity().getName();
                 byte[] city = {};
                 if(cityName != null)
@@ -280,10 +390,15 @@ public class WeatherService implements IConnectivityService {
                     }
                 } catch(java.lang.ArrayIndexOutOfBoundsException ignored) {}
 
-                mDevice.send(AsteroidUUIDS.WEATHER_CITY_CHAR, city, WeatherService.this);
-                mDevice.send(AsteroidUUIDS.WEATHER_IDS_CHAR, ids, WeatherService.this);
-                mDevice.send(AsteroidUUIDS.WEATHER_MAX_TEMPS_CHAR, maxTemps, WeatherService.this);
-                mDevice.send(AsteroidUUIDS.WEATHER_MIN_TEMPS_CHAR, minTemps, WeatherService.this);
+                Answer answer = new Answer(place);
+                answer.days.put(AsteroidUUIDS.WEATHER_CITY_CHAR, city);
+                answer.days.put(AsteroidUUIDS.WEATHER_IDS_CHAR, ids);
+                answer.days.put(AsteroidUUIDS.WEATHER_MAX_TEMPS_CHAR, maxTemps);
+                answer.days.put(AsteroidUUIDS.WEATHER_MIN_TEMPS_CHAR, minTemps);
+                mAnswer = answer;
+                answer.days.forEach((uuid, value) -> mDevice.send(uuid, value, WeatherService.this));
+                if (hasNow())
+                    fetchNow(weatherMap, latitude, longitude, response, answer);
             }
 
             @Override public void failure(String message) {
@@ -292,7 +407,7 @@ public class WeatherService implements IConnectivityService {
         });
     }
 
-    private int dayOfTimestamp(long timestamp) {
+    private static int dayOfTimestamp(long timestamp) {
         Calendar cal = Calendar.getInstance();
         cal.setTimeInMillis(timestamp*1000);
         return cal.get(Calendar.DAY_OF_WEEK);
@@ -311,6 +426,8 @@ public class WeatherService implements IConnectivityService {
         chars.put(AsteroidUUIDS.WEATHER_IDS_CHAR, Direction.TO_WATCH);
         chars.put(AsteroidUUIDS.WEATHER_MIN_TEMPS_CHAR, Direction.TO_WATCH);
         chars.put(AsteroidUUIDS.WEATHER_MAX_TEMPS_CHAR, Direction.TO_WATCH);
+        chars.put(AsteroidUUIDS.WEATHER_NOW_CHAR, Direction.TO_WATCH);
+        chars.put(AsteroidUUIDS.WEATHER_HOURS_CHAR, Direction.TO_WATCH);
         return chars;
     }
 
