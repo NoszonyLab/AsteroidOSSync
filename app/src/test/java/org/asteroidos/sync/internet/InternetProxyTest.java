@@ -136,7 +136,17 @@ public class InternetProxyTest {
                 answer.onAnswer(mAnswer);
                 answer.onAnswer(mAnswer); // a resolver that calls twice does no harm
             }
-        }, new AddressPolicy(null) {
+        }, new AddressPolicy(new AddressPolicy.Settings() {
+            @Override
+            public boolean allowLan() {
+                return false;
+            }
+
+            @Override
+            public boolean isOwn(InetAddress address) {
+                return false;
+            }
+        }) {
             @Override
             public boolean isAllowed(InetAddress a) {
                 return mAllowed;
