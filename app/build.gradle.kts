@@ -1,9 +1,14 @@
 plugins {
     alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
 }
 
 android {
-    compileSdk = 34
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "org.asteroidos.sync"
@@ -15,25 +20,38 @@ android {
     buildTypes {
         named("release") {
             isMinifyEnabled = false
-            proguardFiles(getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro")
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
     sourceSets {
         named("main") {
             java {
-                srcDir("src/main/lib/android-ripple-background/library/src/main/java/")
-                srcDir("src/main/lib/material-intro-screen/material-intro-screen/src/main/java/")
-                srcDir("src/main/lib/powerampapi/poweramp_api_lib/src/")
-                srcDir("src/main/lib/easyweather/src/main/java/")
+                directories += "src/main/lib/android-ripple-background/library/src/main/java/"
+                directories += "src/main/lib/material-intro-screen/material-intro-screen/src/main/java/"
+                directories += "src/main/lib/powerampapi/poweramp_api_lib/src/"
+                directories += "src/main/lib/easyweather/src/main/java/"
             }
             res {
-                srcDir("src/main/lib/android-ripple-background/library/src/main/res/")
-                srcDir("src/main/lib/material-intro-screen/material-intro-screen/src/main/res/")
-                srcDir("src/main/lib/powerampapi/poweramp_api_lib/res/")
+                directories += "src/main/lib/android-ripple-background/library/src/main/res/"
+                directories += "src/main/lib/material-intro-screen/material-intro-screen/src/main/res/"
+                directories += "src/main/lib/powerampapi/poweramp_api_lib/res/"
             }
         }
     }
 
+    buildFeatures {
+        compose = true
+    }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            it.systemProperty("robolectric.graphicsMode", "NATIVE")
+            it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
+            // Draws the screens into build/outputs/roborazzi
+            if (providers.gradleProperty("screenshots").isPresent)
+                it.systemProperty("roborazzi.test.record", "true")
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -48,9 +66,21 @@ android {
 dependencies {
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.jar"))))
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.roborazzi.compose)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    debugImplementation(platform(libs.androidx.compose.bom))
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.cardview)
     implementation(libs.material)
+    implementation(libs.androidx.core)
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.compose.material3)
     // EasyWeather is vendored under src/main/lib/easyweather (see its README);
     // these are the runtime dependencies it needs, from Maven Central.
     implementation(libs.retrofit)
