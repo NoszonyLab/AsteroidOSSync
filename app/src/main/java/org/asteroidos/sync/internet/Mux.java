@@ -384,6 +384,13 @@ final class Mux {
         return false;
     }
 
+    /** Something to send, and the watch has no window for it */
+    boolean isStarved() {
+        for (MuxStream s : mStreams.values())
+            if (s.open && s.ready && !s.txFin && s.txWindow <= 0) return true;
+        return false;
+    }
+
     private static void head(byte[] out, int at, int type, int id, int len) {
         out[at] = (byte) type;
         put16(out, at + 1, id);

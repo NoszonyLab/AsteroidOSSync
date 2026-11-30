@@ -44,6 +44,8 @@ final class Protocol {
     /** While the fast path is in use */
     static final int WINDOW_FAST = 65536;
     static final int FEATURE_FAST = 1;
+    /** Confirms the last records of the fast path as well, soon */
+    static final int FEATURE_ACKS = 2;
     static final int MAX_DATA = 1024;
     static final int MAX_DGRAM = 1472;
     static final int FRAME_HEADER = 5;

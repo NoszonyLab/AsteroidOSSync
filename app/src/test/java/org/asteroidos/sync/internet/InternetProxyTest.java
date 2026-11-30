@@ -76,6 +76,11 @@ public class InternetProxyTest {
         }
 
         @Override
+        public int channel() {
+            return 7;
+        }
+
+        @Override
         public void close() {
             mFastListener = null;
         }
@@ -172,7 +177,11 @@ public class InternetProxyTest {
 
     /** The next frame of this type; null if it does not come */
     private Watch.Frame next(int type) throws Exception {
-        long end = System.nanoTime() + 5_000_000_000L;
+        return next(type, 5);
+    }
+
+    private Watch.Frame next(int type, int seconds) throws Exception {
+        long end = System.nanoTime() + seconds * 1_000_000_000L;
         while (true) {
             while (!mFrames.isEmpty()) {
                 Watch.Frame f = mFrames.remove(0);
@@ -437,8 +446,9 @@ public class InternetProxyTest {
         Watch.Frame f = next(-CONTROL_OFFER);
         assertNotNull(f);
         assertEquals(attempt, f.data[0]);
-        assertEquals(1 + TOKEN, f.data.length);
-        return f.data;
+        assertEquals(2 + TOKEN, f.data.length);
+        assertEquals(7, f.data[1 + TOKEN]);
+        return java.util.Arrays.copyOf(f.data, 1 + TOKEN);
     }
 
     private Classic fast(int attempt) throws Exception {
@@ -533,7 +543,6 @@ public class InternetProxyTest {
         listener.onAccepted(c);
         c.send(mWatch.control(CONTROL_HELLO, offer));
         assertNotNull(c.next(-CONTROL_READY));
-        assertNull(mFastListener);
         // the same token a second time is nothing
         Classic again = new Classic();
         listener.onAccepted(again);
@@ -587,5 +596,43 @@ public class InternetProxyTest {
         assertNull(mFastListener);
         assertTrue(mFromPhone.isEmpty() && mFrames.isEmpty());
         fast(5);
+    }
+
+    /** Takes what is sent and confirms nothing: given up, and everything comes over LE */
+    @Test
+    public void fastStalls() throws Exception {
+        mWatch.again = true;
+        Socket s = connect(1);
+        byte[] big = new byte[150000];
+        new java.util.Random(3).nextBytes(big);
+        Classic c = fast(1);
+        mWatch.window(1, 200000);
+        c.send(mWatch.record());
+        new Thread(() -> {
+            try {
+                s.getOutputStream().write(big);
+                s.close();
+            } catch (IOException ignored) {
+            }
+        }).start();
+        long start = System.nanoTime();
+        assertNotNull(next(-CONTROL_RESUME, 15));
+        assertTrue((System.nanoTime() - start) / 1000000 < 12000);
+        waitClosed(c);
+        mPipe.write(mWatch.control(CONTROL_RESUME, (byte) 1));
+        mPipe.flush();
+        drain(mFromPhone, big.length);
+        org.junit.Assert.assertArrayEquals(big, mWatch.data.toByteArray());
+    }
+
+    /** The end of a transfer is confirmed as well, without more to come */
+    @Test
+    public void fastConfirmsTheRest() throws Exception {
+        Classic c = fast(1);
+        drain(mFromPhone, 0);
+        mWatch.frame(PING, 0, new byte[8]);
+        c.send(mWatch.record());
+        assertNotNull(c.next(PONG));
+        assertNotNull(c.next(-CONTROL_ACK));
     }
 }

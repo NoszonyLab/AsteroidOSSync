@@ -30,8 +30,11 @@ public interface FastPath {
 
     boolean isPowerSaving();
 
-    /** Waits for connections until {@link #close}; false if that is not possible */
+    /** Waits for connections until {@link #close}; false if that is not possible. It can be reached from then on. */
     boolean open(Listener listener);
+
+    /** The RFCOMM channel it can be reached on, so that the watch need not look it up; 0 if not known */
+    int channel();
 
     void close();
 }

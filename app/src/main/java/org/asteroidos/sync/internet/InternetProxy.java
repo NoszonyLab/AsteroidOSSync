@@ -56,6 +56,10 @@ public final class InternetProxy implements Mux.Events, Session.Control {
         default void onFast(boolean fast) {
         }
 
+        /** What a transfer waits or has waited for */
+        default void onStats(String text) {
+        }
+
         /** Last call; null after stop() */
         void onEnded(Throwable cause);
     }
@@ -73,6 +77,12 @@ public final class InternetProxy implements Mux.Events, Session.Control {
     private static final int QUIET_MS = 4000;
     private static final int FAST_WAIT_MS = 20000;
     private static final int FAST_CHECK_MS = 2000;
+    private static final int FAST_TICK_MS = 500;
+    private static final int FAST_GRACE_MS = 3000;
+    private static final int FAST_STALL_MS = 3000;
+    private static final int FAST_WINDOW_TICKS = 10;
+    /** kB/s of a transfer, below that LE is as good */
+    private static final int FAST_MIN_RATE = 25;
     private static final int RESUME_MS = 10000;
     private static final int CONNECT_MS = 15000;
     private static final int TCP_IDLE_MS = 600000;
@@ -93,8 +103,16 @@ public final class InternetProxy implements Mux.Events, Session.Control {
     /** A second connection: first a candidate, then the fast path */
     private Pipe mFast;
     private boolean mFastListening;
+    private boolean mFastOpen;
     private long mFastUntil;
     private long mFastCheck;
+    private long mFastSince;
+    private long mTick;
+    private long mProgress;
+    private long mConfirmed;
+    private long mWindowConfirmed;
+    private int mTicks;
+    private int mBusyTicks;
     private byte[] mToken;
     private boolean mToldFast;
     private final ConcurrentLinkedQueue<Runnable> mTasks = new ConcurrentLinkedQueue<>();
@@ -105,6 +123,15 @@ public final class InternetProxy implements Mux.Events, Session.Control {
     private final long mStarted = now();
     private long mLastTraffic;
     private boolean mActive;
+    private long mActiveSince;
+    private long mAccounted;
+    private long mNextLine;
+    private long mLineLe;
+    private long mLineFast;
+    private long mStarvedMs;
+    private long mStatWritten;
+    private long mStatWriteMs;
+    private long mStatStarvedMs;
     private int mQueries;
     private int mSentPolicy = -1;
     private long mCookie;
@@ -127,6 +154,10 @@ public final class InternetProxy implements Mux.Events, Session.Control {
         final ArrayBlockingQueue<byte[]> outgoing = new ArrayBlockingQueue<>(2);
         volatile Throwable broken;
         private volatile boolean mClosed;
+        /** For how long the transport did not take what was written, up to now */
+        private volatile long mWriting;
+        private volatile long mWriteMs;
+        private volatile long mWritten;
         private final Thread mReader = new Thread(this::readLoop, "internet-rx");
         private final Thread mWriter = new Thread(this::writeLoop, "internet-tx");
 
@@ -165,7 +196,13 @@ public final class InternetProxy implements Mux.Events, Session.Control {
         private void writeLoop() {
             try {
                 while (!mClosed) {
-                    transport.write(outgoing.take());
+                    byte[] data = outgoing.take();
+                    long since = now();
+                    mWriting = since;
+                    transport.write(data);
+                    mWriting = 0;
+                    mWriteMs += now() - since;
+                    mWritten += data.length;
                     mSelector.wakeup();
                 }
             } catch (IOException e) {
@@ -176,7 +213,9 @@ public final class InternetProxy implements Mux.Events, Session.Control {
 
         void close() {
             mClosed = true;
-            closeQuietly(transport);
+            // the system can take its time, the other transport must not wait for it
+            if (path == Session.PATH_FAST) new Thread(() -> closeQuietly(transport), "internet-close").start();
+            else closeQuietly(transport);
             mReader.interrupt();
             mWriter.interrupt();
         }
@@ -193,7 +232,7 @@ public final class InternetProxy implements Mux.Events, Session.Control {
         mFastPath = fastPath;
         mListener = listener;
         mSelector = Selector.open();
-        mSession = new Session(transport.mtu(), fastPath != null ? FEATURE_FAST : 0, this, this);
+        mSession = new Session(transport.mtu(), fastPath != null ? FEATURE_FAST | FEATURE_ACKS : 0, this, this);
         mMux = mSession.mux;
         mPipe = new Pipe(transport, Session.PATH_LE);
     }
@@ -259,7 +298,10 @@ public final class InternetProxy implements Mux.Events, Session.Control {
         if (mActive && !connecting && mQueries == 0 && now - mLastTraffic >= QUIET_MS) {
             mActive = false;
             mListener.onActive(false);
+            stats(now);
         }
+        account(now);
+        testLine(now);
         for (MuxStream s : mMux.streams())
             if (s.end instanceof SocketEnd) ((SocketEnd) s.end).arm();
 
@@ -277,6 +319,43 @@ public final class InternetProxy implements Mux.Events, Session.Control {
             it.remove();
             if (key.isValid()) ((SocketEnd) key.attachment()).ready(key);
         }
+    }
+
+    /** The time since the last step belongs to what is true now */
+    private void account(long now) {
+        long since = now - mAccounted;
+        mAccounted = now;
+        if (since <= 2000 && !mSession.isFast() && mPipe.outgoing.remainingCapacity() > 0 && mMux.isStarved())
+            mStarvedMs += since;
+    }
+
+    /** A line a second while a test runs */
+    private void testLine(long now) {
+        boolean test = false;
+        for (MuxStream s : mMux.streams()) test |= s.kind == KIND_SOURCE || s.kind == KIND_SINK;
+        if (!test || now < mNextLine) return;
+        mNextLine = now + 1000;
+        long fast = mFast != null ? mFast.mWritten : 0;
+        mListener.onStats("test: out LE " + (mPipe.mWritten - mLineLe) + ", classic " + Math.max(0, fast - mLineFast)
+                + " bytes; unconfirmed " + mSession.unacked() + (mMux.isStarved() ? ", no window" : "")
+                + waiting(" LE", mPipe, now) + waiting(" classic", mFast, now));
+        mLineLe = mPipe.mWritten;
+        mLineFast = fast;
+    }
+
+    private static String waiting(String name, Pipe pipe, long now) {
+        long since = pipe != null ? pipe.mWriting : 0;
+        return since != 0 ? "," + name + " takes nothing for " + (now - since) + " ms" : "";
+    }
+
+    private void stats(long now) {
+        long written = mPipe.mWritten - mStatWritten, writing = mPipe.mWriteMs - mStatWriteMs;
+        if (written >= 20000)
+            mListener.onStats("LE: " + written + " bytes, " + writing + " ms until the link took them, "
+                    + (mStarvedMs - mStatStarvedMs) + " ms without window, in " + (mLastTraffic - mActiveSince) + " ms");
+        mStatWritten = mPipe.mWritten;
+        mStatWriteMs = mPipe.mWriteMs;
+        mStatStarvedMs = mStarvedMs;
     }
 
     private void stepPipe(Pipe pipe) throws IOException {
@@ -301,7 +380,8 @@ public final class InternetProxy implements Mux.Events, Session.Control {
                     mSession.input(pipe.path, data, data.length);
                 if (pipe == mFast) {
                     stepPipe(pipe);
-                    if (pipe.broken != null || (mSession.isFast() && isFastUnwanted(now))) dropFast();
+                    if (pipe.broken != null || (mSession.isFast() && (isFastUnwanted(now) || isFastUseless(now))))
+                        dropFast();
                 }
             } catch (ProtocolException e) {
                 if (known) throw e;
@@ -317,6 +397,35 @@ public final class InternetProxy implements Mux.Events, Session.Control {
             if (mSession.isResuming()) throw new IOException("the watch does not take over from the fast path");
             closeFast();
         }
+    }
+
+    /** Nothing gets through, or so little that the old path is as good */
+    private boolean isFastUseless(long now) {
+        if (now < mTick) return false;
+        mTick = now + FAST_TICK_MS;
+        mSession.confirm();
+        long confirmed = mSession.confirmed();
+        boolean busy = mFast.outgoing.remainingCapacity() == 0 || mSession.unacked() >= 32768;
+        if (confirmed != mConfirmed || mSession.unacked() == 0) mProgress = now;
+        mConfirmed = confirmed;
+        if (now - mFastSince < FAST_GRACE_MS && confirmed == mWindowConfirmed) {
+            // the old path may still have to bring what comes first
+            mProgress = now;
+            return false;
+        }
+        boolean acks = (mMux.peerFeatures() & FEATURE_ACKS) != 0;
+        if (now - mProgress >= FAST_STALL_MS && (acks || mSession.unacked() >= 16384)) {
+            mListener.onStats("fast path given up, nothing confirmed for " + (now - mProgress) + " ms");
+            return true;
+        }
+        if (busy) mBusyTicks++;
+        if (++mTicks < FAST_WINDOW_TICKS) return false;
+        boolean slow = mBusyTicks >= FAST_WINDOW_TICKS * 8 / 10
+                && confirmed - mWindowConfirmed < (long) FAST_MIN_RATE * FAST_TICK_MS * FAST_WINDOW_TICKS;
+        if (slow) mListener.onStats("fast path given up, " + (confirmed - mWindowConfirmed) + " bytes in 5 s");
+        mTicks = mBusyTicks = 0;
+        mWindowConfirmed = confirmed;
+        return slow;
     }
 
     private boolean isFastUnwanted(long now) {
@@ -339,8 +448,9 @@ public final class InternetProxy implements Mux.Events, Session.Control {
     private void closeFast() {
         mFastUntil = 0;
         mToken = null;
-        if (mFastListening) {
-            mFastListening = false;
+        mFastListening = false;
+        if (mFastOpen) {
+            mFastOpen = false;
             mFastPath.close();
         }
         if (mFast != null) {
@@ -379,12 +489,13 @@ public final class InternetProxy implements Mux.Events, Session.Control {
                 return;
             }
             traffic();
-            mFastListening = true;
+            mFastListening = mFastOpen = true;
             mFastUntil = now() + FAST_WAIT_MS;
             mToken = new byte[TOKEN];
             new SecureRandom().nextBytes(mToken);
-            byte[] offer = new byte[1 + TOKEN];
+            byte[] offer = new byte[2 + TOKEN];
             offer[0] = (byte) attempt;
+            offer[1 + TOKEN] = (byte) mFastPath.channel();
             System.arraycopy(mToken, 0, offer, 1, TOKEN);
             mSession.control(Session.PATH_LE, CONTROL_OFFER, offer);
         } else if (type == CONTROL_HELLO && path == Session.PATH_FAST) {
@@ -393,11 +504,14 @@ public final class InternetProxy implements Mux.Events, Session.Control {
             boolean genuine = mToken != null && attempt == mSession.attempt() && MessageDigest.isEqual(token, mToken);
             if (!genuine) throw new ProtocolException("wrong token");
             mToken = null;
+            // the service stays: some phones take the end of it for the end of the traffic, and save power
             mFastListening = false;
-            mFastPath.close();
             mFastUntil = 0;
             mSession.control(Session.PATH_FAST, CONTROL_READY, (byte) attempt);
             mSession.fastUp();
+            mFastSince = mProgress = now();
+            mConfirmed = mWindowConfirmed = mSession.confirmed();
+            mTicks = mBusyTicks = 0;
         } else if (type == CONTROL_CANCEL && attempt == mSession.attempt() && !mSession.isFast()) {
             closeFast();
         } else if (type == CONTROL_RESUME) {
@@ -427,6 +541,7 @@ public final class InternetProxy implements Mux.Events, Session.Control {
         mLastTraffic = now();
         if (!mActive) {
             mActive = true;
+            mActiveSince = mLastTraffic;
             mListener.onActive(true);
         }
     }

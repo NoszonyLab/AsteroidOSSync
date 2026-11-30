@@ -28,6 +28,7 @@ import android.os.PowerManager;
 import android.util.Log;
 
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.util.UUID;
 
 /**
@@ -75,6 +76,7 @@ public class RfcommPath implements FastPath {
             BluetoothServerSocket server =
                     BluetoothAdapter.getDefaultAdapter().listenUsingInsecureRfcommWithServiceRecord(NAME, SERVICE);
             mServer = server;
+            Log.d(TAG, "waiting on channel " + channel() + " for device of type " + mDevice.getType());
             new Thread(() -> accept(server, listener), "internet-rfcomm").start();
             return true;
         } catch (IOException | SecurityException e) {
@@ -94,6 +96,22 @@ public class RfcommPath implements FastPath {
             }
         } catch (IOException ignored) {
             // closed
+        }
+    }
+
+    /** Android knows, but has no public way to ask. What it calls unsupported use is open to all apps. */
+    @Override
+    public synchronized int channel() {
+        try {
+            Field socket = BluetoothServerSocket.class.getDeclaredField("mSocket");
+            Field port = BluetoothSocket.class.getDeclaredField("mPort");
+            socket.setAccessible(true);
+            port.setAccessible(true);
+            int channel = port.getInt(socket.get(mServer));
+            return channel >= 1 && channel <= 30 ? channel : 0;
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            Log.d(TAG, "channel not known, the watch looks it up: " + e);
+            return 0;
         }
     }
 

@@ -78,6 +78,7 @@ final class Session {
     private final TreeMap<Integer, byte[]> mStash = new TreeMap<>();
     private int mStashBytes;
     private int mDelivered;
+    private long mConfirmed;
     int resent;
 
     /** mtu: of the packets of the LE path */
@@ -142,8 +143,11 @@ final class Session {
     }
 
     private void acked(int next) {
-        while (!mUnacked.isEmpty() && distance(mUnacked.getFirst().seq, next) < 0)
-            mUnackedBytes -= mUnacked.removeFirst().data.length;
+        while (!mUnacked.isEmpty() && distance(mUnacked.getFirst().seq, next) < 0) {
+            int n = mUnacked.removeFirst().data.length;
+            mUnackedBytes -= n;
+            mConfirmed += n;
+        }
     }
 
     private void resume(int next) {
@@ -182,6 +186,23 @@ final class Session {
         mux.input(p, off, len);
     }
 
+    /** Confirms what came on the fast path, if there is anything */
+    void confirm() {
+        if (mRxUnacked == 0 || mFast != Fast.ON) return;
+        mRxUnacked = 0;
+        control(PATH_FAST, CONTROL_ACK);
+    }
+
+    /** Bytes sent on the fast path and not confirmed */
+    int unacked() {
+        return mUnackedBytes;
+    }
+
+    /** Bytes of the fast path that have been */
+    long confirmed() {
+        return mConfirmed;
+    }
+
     private void record(int path, byte[] p, int len, int seq) throws ProtocolException {
         int ahead = distance(seq, mRxSeq);
         if (path == PATH_FAST && mFast != Fast.ON) throw new ProtocolException("data on a path that is not open");
@@ -203,10 +224,7 @@ final class Session {
             mRxUnacked += RECORD_HEADER + r.length;
             deliver(r, 0, r.length);
         }
-        if (mRxUnacked >= ACK_AFTER && mFast == Fast.ON) {
-            mRxUnacked = 0;
-            control(PATH_FAST, CONTROL_ACK);
-        }
+        if (mRxUnacked >= ACK_AFTER) confirm();
     }
 
     void input(int path, byte[] data, int len) throws ProtocolException {
