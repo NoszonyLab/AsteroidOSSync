@@ -95,6 +95,9 @@ interface FieldHost {
 
     /** Chooses an item with pictures on a screen of its own */
     fun pick(field: Schema.Field)
+
+    /** Asks for the values that the watch does not tell when they change */
+    fun refresh() = Unit
 }
 
 /** Above this many, options are in a list of their own */
@@ -139,12 +142,19 @@ private fun ValueText(text: String, modifier: Modifier = Modifier) = Text(
 )
 
 @Composable
-fun Field(field: Schema.Field, index: Int, count: Int, enabled: Boolean, host: FieldHost) {
+fun Field(field: Schema.Field, index: Int, count: Int, enabled: Boolean, host: FieldHost, schema: Schema? = null) {
     // What waits for the answer of the user
     var waiting by remember { mutableStateOf<Any?>(null) }
-    val set = { value: Any -> if (field.confirm) waiting = value else host.set(field.key, value) }
+    val set = { value: Any ->
+        if (field.confirm) {
+            // The question can have such values in it
+            if (schema != null) host.refresh()
+            waiting = value
+        } else host.set(field.key, value)
+    }
     waiting?.let { value ->
-        Question(field, { waiting = null }) { host.set(field.key, value) }
+        val yes = (value as? Boolean)?.let { stringResource(if (it) R.string.wm_switch_on else R.string.wm_switch_off) }
+        Question(field, { waiting = null }, schema?.question(field, value), yes) { host.set(field.key, value) }
     }
     val type = field.type
     when {
@@ -436,15 +446,15 @@ private fun ActionField(field: Schema.Field, type: FieldType.Action, index: Int,
 }
 
 @Composable
-fun Question(field: Schema.Field, onClose: () -> Unit, onYes: () -> Unit) = AlertDialog(
+fun Question(field: Schema.Field, onClose: () -> Unit, question: String? = null, yes: String? = null, onYes: () -> Unit) = AlertDialog(
     onDismissRequest = onClose,
     title = { Text(field.title) },
-    text = { Text(field.question ?: stringResource(R.string.wm_confirm_title)) },
+    text = { Text(question ?: field.question ?: stringResource(R.string.wm_confirm_title)) },
     confirmButton = {
         Button({
             onClose()
             onYes()
-        }) { Text(field.title) }
+        }) { Text(yes ?: field.title) }
     },
     dismissButton = { FilledTonalButton(onClose) { Text(stringResource(R.string.cancel)) } },
 )

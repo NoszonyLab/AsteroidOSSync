@@ -57,6 +57,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import org.asteroidos.sync.R
+import org.asteroidos.sync.watchmanager.model.PublicKey
 import org.asteroidos.sync.watchmanager.protocol.Item
 import org.asteroidos.sync.watchmanager.protocol.Schema
 import org.asteroidos.sync.watchmanager.protocol.Schema.ArgumentType
@@ -64,17 +65,22 @@ import org.asteroidos.sync.watchmanager.protocol.Schema.FieldType
 import java.util.Calendar
 
 private const val SEARCH_FROM = 12
+private const val ADD_KEY = "ssh.add"
+private const val SET_PASSWORD = "ssh.set_password"
 
 @Composable
-private fun RadioRow(text: String, selected: Boolean, detail: String? = null, onClick: () -> Unit) = Row(
+internal fun RadioRow(text: String, selected: Boolean, detail: String? = null, below: String? = null, enabled: Boolean = true, onClick: () -> Unit) = Row(
     Modifier
         .fillMaxWidth()
-        .selectable(selected, role = Role.RadioButton, onClick = onClick)
+        .selectable(selected, enabled, Role.RadioButton, onClick = onClick)
         .heightIn(min = 48.dp),
     Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
 ) {
-    RadioButton(selected, null)
-    Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+    RadioButton(selected, null, enabled = enabled)
+    Column(Modifier.weight(1f)) {
+        Text(text, style = MaterialTheme.typography.bodyLarge)
+        if (below != null) Text(below, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+    }
     if (detail != null) Text(detail, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
 }
 
@@ -152,13 +158,28 @@ private fun usable(key: String, items: List<Item>) = when (key) {
     else -> items
 }
 
-class ArgumentsState(key: String, private val arguments: List<Schema.Argument>) {
+class ArgumentsState(private val key: String, private val arguments: List<Schema.Argument>) {
     val typed = mutableStateMapOf<String, Any?>().apply { arguments.forEach { put(it.key, startValue(key, it)) } }
 
     /** What to send; null while something is missing */
     val values: Map<String, Any?>?
-        get() = arguments.associate { it.key to argumentValue(it, typed[it.key]) }
-            .takeIf { null !in it.values }?.filterValues { it != Unit }
+        get() = arguments.associate { it.key to argumentValue(it, if (key == ADD_KEY && it.key == "key") keyLine() else typed[it.key]) }
+            .takeIf { null !in it.values && problem != R.string.wm_password_differ && problem != R.string.wm_password_rules }?.filterValues { it != Unit }
+
+    private fun keyLine() = PublicKey.line(typed["key"] as? String ?: "")
+
+    /** What is wrong with the whole, beyond a single argument; nothing while nothing is typed */
+    val problem: Int?
+        get() {
+            if (key != SET_PASSWORD) return null
+            val pass = typed["pass"] as? String ?: ""
+            return when {
+                pass.isEmpty() -> null
+                pass.any { it !in ' '..'~' } || pass.trim() != pass || pass.length !in 8..64 -> R.string.wm_password_rules
+                pass != typed["again"] -> R.string.wm_password_differ
+                else -> null
+            }
+        }
 }
 
 @Composable
@@ -188,6 +209,7 @@ fun ArgumentsForm(field: Schema.Field, type: FieldType.Action, state: ArgumentsS
         type.arguments.forEach { argument ->
             ArgumentInput(field, argument, state.typed[argument.key], host) { state.typed[argument.key] = it }
         }
+        state.problem?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
     }
 
 @Composable
@@ -197,6 +219,7 @@ private fun ArgumentInput(field: Schema.Field, argument: Schema.Argument, typed:
     val type = (argument.type as? ArgumentType.Of)?.type
     val text = argument.type as? ArgumentType.Text
     when {
+        field.key == ADD_KEY && argument.key == "key" -> KeyInput(title, typed as? String ?: "", onChange)
         text != null -> OutlinedTextField(
             typed as? String ?: "", onChange, Modifier.fillMaxWidth(), label = { Text(title) }, singleLine = true,
             isError = !valid && typed != "",
@@ -230,7 +253,11 @@ private fun ArgumentInput(field: Schema.Field, argument: Schema.Argument, typed:
             if (shown == null) Text(stringResource(R.string.wm_loading))
             else if (shown.isEmpty()) Text(stringResource(R.string.wm_nothing_found))
             shown?.forEach { item ->
-                RadioRow(item.label, item.id == typed, if (type.list == "networks") "${item.strength}%" else null) { onChange(item.id) }
+                val below = listOfNotNull(item.account, item.detail, if (item.fixed) stringResource(R.string.wm_key_fixed) else null)
+                RadioRow(
+                    item.label, item.id == typed, if (type.list == "networks") "${item.strength}%" else null,
+                    below.joinToString("\n").ifEmpty { null }, !item.fixed,
+                ) { onChange(item.id) }
             }
         }
     }

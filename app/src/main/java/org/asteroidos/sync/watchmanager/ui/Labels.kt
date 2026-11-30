@@ -38,6 +38,7 @@ private val pages = mapOf(
     "bluetooth" to R.string.wm_page_bluetooth,
     "wifi" to R.string.wm_page_wifi,
     "usb" to R.string.wm_page_usb,
+    "ssh" to R.string.wm_page_ssh,
     "power" to R.string.wm_page_power,
     "about" to R.string.wm_page_about,
 )
@@ -100,6 +101,16 @@ private val fields = mapOf(
     "wifi.autoconnect" to R.string.wm_autoconnect,
     "wifi.hidden" to R.string.wm_hidden_network,
     "usb.mode" to R.string.wm_usb_mode,
+    "ssh.enabled" to R.string.wm_page_ssh,
+    "ssh.password" to R.string.wm_ssh_login,
+    "ssh.password_set" to R.string.wm_ssh_password_set,
+    "ssh.set_password" to R.string.wm_ssh_set_password,
+    "ssh.remove_password" to R.string.wm_ssh_remove_password,
+    "ssh.add" to R.string.wm_ssh_add,
+    "ssh.remove" to R.string.wm_ssh_remove,
+    "ssh.hostkey" to R.string.wm_ssh_hostkey,
+    "ssh.address" to R.string.wm_ssh_address,
+    "ssh.sessions" to R.string.wm_ssh_sessions,
     "power.reboot" to R.string.wm_reboot,
     "power.off" to R.string.wm_power_off,
     "power.bootloader" to R.string.wm_bootloader,
@@ -128,6 +139,12 @@ private val arguments = mapOf(
     "wifi.autoconnect/on" to R.string.wm_autoconnect,
     "wifi.hidden/ssid" to R.string.wm_network_name,
     "wifi.hidden/pass" to R.string.wm_password,
+    "ssh.set_password/pass" to R.string.wm_password,
+    "ssh.set_password/again" to R.string.wm_password_again,
+    "ssh.add/account" to R.string.wm_ssh_account,
+    "ssh.add/key" to R.string.wm_ssh_key,
+    "ssh.add/name" to R.string.wm_ssh_key_name,
+    "ssh.remove/id" to R.string.wm_ssh_key,
 )
 
 private val options = mapOf(
@@ -147,6 +164,8 @@ private val questions = mapOf(
     "power.off" to R.string.wm_confirm_power_off,
     "power.bootloader" to R.string.wm_confirm_bootloader,
     "wifi.forget" to R.string.wm_confirm_forget,
+    "ssh.remove_password" to R.string.wm_confirm_ssh_remove_password,
+    "ssh.remove" to R.string.wm_confirm_ssh_remove,
 )
 
 private val failures = mapOf(
@@ -161,6 +180,11 @@ private val failures = mapOf(
     "no_space" to R.string.wm_err_no_space,
     "bad_checksum" to R.string.wm_err_bad_checksum,
     "bad_file" to R.string.wm_err_bad_file,
+    "bad_key" to R.string.wm_err_bad_key,
+    "weak_key" to R.string.wm_err_weak_key,
+    "private_key" to R.string.wm_err_private_key,
+    "exists" to R.string.wm_err_key_exists,
+    "full" to R.string.wm_err_key_full,
     "wrong_arch" to R.string.wm_err_wrong_arch,
     "low_battery" to R.string.wm_err_low_battery,
     "missing_dependency" to R.string.wm_err_missing_dependency,
@@ -180,6 +204,26 @@ private fun label(known: Int?, label: String) = if (known == null) label else st
 
 val Schema.Page.title @Composable get() = label(pages[id], label)
 val Schema.Field.title @Composable get() = label(fields[key], label)
+/** What depends on the new value, or on another field */
+@Composable
+fun Schema.question(field: Schema.Field, value: Any): String? = when (field.key) {
+    "ssh.enabled" ->
+        if (value != true) stringResource(R.string.wm_confirm_ssh_off, field("ssh.sessions")?.value as? String ?: "?")
+        // Password login comes with it
+        else if (field("ssh.password")?.value != true) stringResource(R.string.wm_confirm_ssh_on)
+        else if (field("ssh.password_set")?.value == true) stringResource(R.string.wm_confirm_ssh_on_login)
+        else stringResource(R.string.wm_confirm_ssh_login_open)
+    "ssh.password" -> stringResource(
+        when {
+            value != true -> R.string.wm_confirm_ssh_login_off
+            field("ssh.password_set")?.value == true -> R.string.wm_confirm_ssh_login
+            // Also when it is not known
+            else -> R.string.wm_confirm_ssh_login_open
+        },
+    )
+    else -> null
+}
+
 val Schema.Field.question @Composable get() = questions[key]?.let { stringResource(it) }
 
 @Composable

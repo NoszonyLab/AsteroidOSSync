@@ -82,7 +82,7 @@ private const val FACE_PAGE = "face"
 private const val ZONES = "zones"
 
 /** Pages with values that the watch does not tell when they change */
-private val moving = setOf("time", "date", "about")
+private val moving = setOf("time", "date", "about", "ssh")
 
 private class ManagerHost(private val manager: WatchManager, private val onPick: (Schema.Field) -> Unit) : FieldHost {
     override fun set(key: String, value: Any) = manager.settings.set(key, value)
@@ -90,6 +90,7 @@ private class ManagerHost(private val manager: WatchManager, private val onPick:
     override fun items(list: String) = manager.settings.items(list)
     override fun reload(list: String) = manager.settings.reload(list)
     override fun pick(field: Schema.Field) = onPick(field)
+    override fun refresh() = manager.settings.refresh()
     override suspend fun preview(list: String, id: String): ImageBitmap? {
         val preview = manager.settings.preview(list, id) ?: return null
         return withContext(Dispatchers.Default) { Pictures.preview(preview.data)?.asImageBitmap() }

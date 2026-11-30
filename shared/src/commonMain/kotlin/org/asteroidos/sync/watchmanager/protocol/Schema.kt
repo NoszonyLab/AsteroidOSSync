@@ -177,6 +177,9 @@ data class Item(
     val strength: Int = 0,
     val secure: Boolean = false,
     val autoconnect: Boolean = false,
+    val detail: String? = null,
+    val account: String? = null,
+    val fixed: Boolean = false,
 ) {
     companion object {
         fun of(item: Body): Item {
@@ -184,6 +187,7 @@ data class Item(
             return Item(
                 id, item["label"] as? String ?: id, item.bool("preview"), item.bool("user"), item["state"] as? String,
                 (item["strength"] as? Long ?: 0).coerceIn(0, 100).toInt(), item.bool("secure"), item.bool("autoconnect"),
+                item["detail"] as? String, item["account"] as? String, item.bool("fixed"),
             )
         }
     }

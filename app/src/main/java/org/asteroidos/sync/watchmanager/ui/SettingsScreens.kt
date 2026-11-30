@@ -66,7 +66,7 @@ private val groups = listOf(
     listOf("display", "nightstand", "quickpanel", "sound"),
     listOf("wallpaper", "launcher"),
     listOf("time", "date", "units", "language", "timezone"),
-    listOf("bluetooth", "wifi", "usb", "power", "about"),
+    listOf("bluetooth", "wifi", "usb", "ssh", "power", "about"),
 )
 
 @Composable
@@ -160,7 +160,7 @@ fun SettingsPageScreen(page: Schema.Page, schema: Schema, host: FieldHost, botto
         Segments {
             page.fields.forEachIndexed { index, field ->
                 // A dialog stays with its field when the watch describes itself again
-                key(field.key) { Field(field, index, page.fields.size, schema.canSet(field), host) }
+                key(field.key) { Field(field, index, page.fields.size, schema.canSet(field), host, schema) }
             }
         }
     }

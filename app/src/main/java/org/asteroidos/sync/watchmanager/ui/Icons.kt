@@ -51,6 +51,7 @@ object WatchIcons {
     private val Date = icon("M4 6h16v14H4zM4 11h16M8 3v4M16 3v4")
     private val Units = icon("M4 9h16v6H4zM8 9v3M12 9v3M16 9v3")
     private val Usb = icon("M12 21V4M9 7l3-3 3 3M7 11v3l5 3M17 10v3l-5 3")
+    private val Key = icon("M8 11a4 4 0 1 0 0 8a4 4 0 1 0 0-8M11 12l9-9M16 7l3 3")
     private val Power = icon("M12 3v9M7 6a8 8 0 1 0 10 0")
     private val About = icon("M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 11v5M12 8h.01")
 
@@ -58,7 +59,7 @@ object WatchIcons {
         "display" to Display, "nightstand" to Moon, "quickpanel" to Panel, "sound" to Sound, "wallpaper" to Picture,
         "launcher" to Launcher, "time" to SyncIcons.Clock, "date" to Date, "units" to Units,
         "language" to SyncIcons.Globe, "timezone" to SyncIcons.Globe, "bluetooth" to SyncIcons.Bluetooth, "wifi" to Wifi,
-        "usb" to Usb, "power" to Power, "about" to About,
+        "usb" to Usb, "ssh" to Key, "power" to Power, "about" to About,
     )
 
     fun page(id: String) = pages[id] ?: SyncIcons.Sliders
