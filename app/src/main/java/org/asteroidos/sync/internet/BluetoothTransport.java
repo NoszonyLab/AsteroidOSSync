@@ -24,13 +24,13 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 
-/** A connected L2CAP channel to the watch */
-public class L2capTransport implements Transport {
+/** A connected socket to the watch: an L2CAP channel or RFCOMM */
+public class BluetoothTransport implements Transport {
     private final BluetoothSocket mSocket;
     private final InputStream mIn;
     private final OutputStream mOut;
 
-    public L2capTransport(BluetoothSocket socket) throws IOException {
+    public BluetoothTransport(BluetoothSocket socket) throws IOException {
         mSocket = socket;
         mIn = socket.getInputStream();
         mOut = socket.getOutputStream();

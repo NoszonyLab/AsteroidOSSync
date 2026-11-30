@@ -36,8 +36,9 @@ import android.util.Log;
 import org.asteroidos.sync.asteroid.IAsteroidDevice;
 import org.asteroidos.sync.internet.AddressPolicy;
 import org.asteroidos.sync.internet.InternetProxy;
-import org.asteroidos.sync.internet.L2capTransport;
+import org.asteroidos.sync.internet.BluetoothTransport;
 import org.asteroidos.sync.internet.PhoneUplink;
+import org.asteroidos.sync.internet.RfcommPath;
 import org.asteroidos.sync.utils.AsteroidUUIDS;
 
 import java.io.IOException;
@@ -167,7 +168,14 @@ public class InternetService implements IConnectivityService, SharedPreferences.
         if (link != mLink && active) return;
         if (active) mWakeLock.acquire(WAKE_MAX_MS);
         else if (mWakeLock.isHeld()) mWakeLock.release();
-        mDevice.requestHighPriority(active);
+        link.active = active;
+        mDevice.requestHighPriority(active && !link.fast);
+    }
+
+    private void setFast(Link link, boolean fast) {
+        link.fast = fast;
+        // the LE connection has nothing to do meanwhile
+        if (link == mLink && link.active) mDevice.requestHighPriority(!fast);
     }
 
     /** One channel, from connecting to its end */
@@ -175,6 +183,9 @@ public class InternetService implements IConnectivityService, SharedPreferences.
         private final BluetoothDevice mTarget;
         private final int mChannel;
         private final PhoneUplink mUplink = new PhoneUplink(mCtx, mPrefs);
+        // main thread
+        boolean active;
+        boolean fast;
         // both under this
         private boolean mStopped;
         private BluetoothSocket mSocket;
@@ -204,7 +215,10 @@ public class InternetService implements IConnectivityService, SharedPreferences.
                 synchronized (this) {
                     if (mStopped) return;
                     mUplink.start();
-                    mProxy = new InternetProxy(new L2capTransport(socket), mUplink, new AddressPolicy(mUplink), null, this);
+                    mProxy = new InternetProxy(new BluetoothTransport(socket), mUplink, new AddressPolicy(mUplink),
+                            new RfcommPath(mCtx, mTarget, mPrefs), this);
+                    Log.d(TAG, "L2CAP MTU " + socket.getMaxTransmitPacketSize() + " out, "
+                            + socket.getMaxReceivePacketSize() + " in");
                     mProxy.start();
                 }
             } catch (IOException | SecurityException | IllegalArgumentException e) {
@@ -244,6 +258,12 @@ public class InternetService implements IConnectivityService, SharedPreferences.
         public void onActive(boolean active) {
             mHandler.post(() -> setActive(this, active));
             if (!active) mUplink.save();
+        }
+
+        @Override
+        public void onFast(boolean fast) {
+            Log.d(TAG, fast ? "fast path open" : "fast path closed");
+            mHandler.post(() -> setFast(this, fast));
         }
 
         @Override
