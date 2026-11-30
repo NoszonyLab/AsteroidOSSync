@@ -54,13 +54,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalResources
-import androidx.compose.ui.res.stringResource
+import org.jetbrains.compose.resources.getString
+import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.asteroidos.sync.R
+import org.asteroidos.sync.shared.*
+import org.asteroidos.sync.ui.hostTexts
 import org.asteroidos.sync.ui.BigButton
 import org.asteroidos.sync.ui.Fade
 import org.asteroidos.sync.ui.Move
@@ -104,9 +106,8 @@ private fun manager() = WatchManager.of(LocalContext.current)
 @Composable
 private fun WithFailures(manager: WatchManager, bottomSpace: Dp, content: @Composable () -> Unit) = Box(Modifier.fillMaxSize()) {
     val snackbars = remember { SnackbarHostState() }
-    val resources = LocalResources.current
-    LaunchedEffect(manager, resources) {
-        manager.settings.failures.collect { snackbars.showSnackbar(resources.getString(failureText(it), it.code)) }
+    LaunchedEffect(manager) {
+        manager.settings.failures.collect { snackbars.showSnackbar(getString(failureText(it), it.code)) }
     }
     content()
     // Above the bar, and above the keyboard
@@ -171,7 +172,7 @@ fun FacesTab(bottomSpace: Dp) {
     val pick = rememberPick(field, host)
     WithFailures(manager, bottomSpace) {
         PicturesScreen(
-            stringResource(R.string.watch_faces), "faces", faces, field?.value as? String, host, bottomSpace, null,
+            androidx.compose.ui.res.stringResource(R.string.watch_faces), "faces", faces, field?.value as? String, host, bottomSpace, null,
             field != null && schema.canSet(field), pick,
         )
     }
@@ -275,10 +276,10 @@ fun WallpaperSend(state: Wallpapers.State, onCancel: () -> Unit, onDismiss: () -
 private fun WallpaperSendState(state: Wallpapers.State, onCancel: () -> Unit, onDismiss: () -> Unit, onChoose: () -> Unit) =
     Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
         if (state is Wallpapers.State.Sending) {
-            Text(stringResource(R.string.wm_sending), style = MaterialTheme.typography.bodyLarge)
+            Text(stringResource(Res.string.wm_sending), style = MaterialTheme.typography.bodyLarge)
             val part by animateFloatAsState(state.sent.toFloat() / state.size, MaterialTheme.motionScheme.defaultSpatialSpec())
             LinearWavyProgressIndicator({ part.coerceIn(0f, 1f) }, Modifier.fillMaxWidth())
-            BigButton(onCancel, colors = ButtonDefaults.filledTonalButtonColors()) { Text(stringResource(R.string.cancel)) }
+            BigButton(onCancel, colors = ButtonDefaults.filledTonalButtonColors()) { Text(hostTexts.cancel) }
             return@Column
         }
         if (state is Wallpapers.State.Failed)
@@ -286,7 +287,7 @@ private fun WallpaperSendState(state: Wallpapers.State, onCancel: () -> Unit, on
         BigButton({
             onDismiss()
             onChoose()
-        }) { Text(stringResource(R.string.wm_choose_picture)) }
+        }) { Text(stringResource(Res.string.wm_choose_picture)) }
     }
 
 @Composable

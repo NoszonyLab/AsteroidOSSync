@@ -4,6 +4,8 @@ plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.android.kotlin.multiplatform.library)
     alias(libs.plugins.android.lint)
+    alias(libs.plugins.compose.multiplatform)
+    alias(libs.plugins.kotlin.compose)
 }
 
 kotlin {
@@ -16,6 +18,7 @@ kotlin {
         }
         minSdk = 24
         withHostTest {}
+        androidResources.enable = true
         compilerOptions {
             jvmTarget = JvmTarget.JVM_17
         }
@@ -29,6 +32,8 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             api(libs.kotlinx.coroutines.core)
+            api(libs.compose.material3)
+            api(libs.compose.resources)
         }
         commonTest.dependencies {
             implementation(libs.junit)
@@ -36,4 +41,9 @@ kotlin {
             implementation(libs.gson)
         }
     }
+}
+
+compose.resources {
+    publicResClass = true
+    packageOfResClass = "org.asteroidos.sync.shared"
 }

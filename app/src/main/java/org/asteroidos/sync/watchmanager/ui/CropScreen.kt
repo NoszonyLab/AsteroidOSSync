@@ -48,13 +48,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.res.stringResource
+import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import org.asteroidos.sync.R
+import org.asteroidos.sync.shared.*
+import org.asteroidos.sync.ui.hostTexts
 import org.asteroidos.sync.ui.BigButton
 import org.asteroidos.sync.ui.Page
 import org.asteroidos.sync.ui.RoundButton
@@ -76,14 +77,14 @@ fun CropScreen(picture: ImageBitmap, aspect: Float, enabled: Boolean, onBack: ()
         Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally,
     ) {
         RoundButton(
-            SyncIcons.Back, stringResource(R.string.back), onBack,
+            SyncIcons.Back, hostTexts.back, onBack,
             Modifier
                 .size(48.dp)
                 .align(Alignment.Start),
         )
-        Title(stringResource(R.string.wm_crop_title), Modifier.align(Alignment.Start))
+        Title(stringResource(Res.string.wm_crop_title), Modifier.align(Alignment.Start))
         Text(
-            stringResource(R.string.wm_crop_explain), Modifier.padding(horizontal = 8.dp).align(Alignment.Start),
+            stringResource(Res.string.wm_crop_explain), Modifier.padding(horizontal = 8.dp).align(Alignment.Start),
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge,
         )
         Canvas(
@@ -112,13 +113,13 @@ fun CropScreen(picture: ImageBitmap, aspect: Float, enabled: Boolean, onBack: ()
                 filterQuality = FilterQuality.Medium,
             )
         }
-        val zoom = stringResource(R.string.wm_zoom)
+        val zoom = stringResource(Res.string.wm_zoom)
         Slider(
             crop.zoom, { crop = crop.copy(zoom = it).within(picture.width, picture.height, aspect) },
             Modifier.semantics { contentDescription = zoom }, valueRange = 1f..Crop.MAX_ZOOM,
         )
         BigButton({ if (enabled) onDone(crop) }, colors = if (enabled) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors()) {
-            Text(stringResource(if (enabled) R.string.wm_set_wallpaper else R.string.disconnected))
+            Text(if (enabled) stringResource(Res.string.wm_set_wallpaper) else hostTexts.disconnected)
         }
     }
 }

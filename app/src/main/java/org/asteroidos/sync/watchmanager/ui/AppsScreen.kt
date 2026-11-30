@@ -64,7 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
+import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -74,7 +74,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import org.asteroidos.sync.R
+import org.asteroidos.sync.shared.*
+import org.asteroidos.sync.ui.hostTexts
 import org.asteroidos.sync.ui.BigButton
 import org.asteroidos.sync.ui.Fade
 import org.asteroidos.sync.ui.Page
@@ -112,10 +113,10 @@ fun AppsScreen(packages: List<WatchPackage>?, state: PackageState, actions: Apps
         ) {
             item {
                 Column(Modifier.padding(bottom = 18.dp), Arrangement.spacedBy(20.dp)) {
-                    Title(stringResource(R.string.apps))
+                    Title(hostTexts.apps)
                     ChooseCard(actions.choose)
                     Text(
-                        stringResource(R.string.wm_on_the_watch),
+                        stringResource(Res.string.wm_on_the_watch),
                         Modifier
                             .padding(horizontal = 8.dp)
                             .semantics { heading() },
@@ -124,7 +125,7 @@ fun AppsScreen(packages: List<WatchPackage>?, state: PackageState, actions: Apps
                 }
             }
             if (packages == null || packages.isEmpty()) item("note") {
-                Box(entryMotion()) { Note(stringResource(if (packages == null) R.string.wm_loading else R.string.wm_no_packages)) }
+                Box(entryMotion()) { Note(stringResource(if (packages == null) Res.string.wm_loading else Res.string.wm_no_packages)) }
             }
             itemsIndexed(packages.orEmpty(), { _, entry -> entry.name }) { index, entry ->
                 PackageRow(entryMotion(), entry, index, packages.orEmpty().size) { asked = entry.name }
@@ -160,7 +161,7 @@ private fun ChooseCard(onClick: () -> Unit) {
     Surface(onClick, Modifier.fillMaxWidth(), shape = RoundedCornerShape(44.dp), color = colors.tertiaryContainer, contentColor = colors.onTertiaryContainer) {
         Column(Modifier.padding(24.dp), Arrangement.spacedBy(32.dp)) {
             Badge(WatchIcons.Plus, RoundedCornerShape(22.dp), colors.onTertiaryContainer, colors.tertiaryContainer, 64.dp)
-            Text(stringResource(R.string.wm_choose_package), style = MaterialTheme.typography.headlineMedium)
+            Text(stringResource(Res.string.wm_choose_package), style = MaterialTheme.typography.headlineMedium)
         }
     }
 }
@@ -206,44 +207,44 @@ private fun about(entry: WatchPackage) = listOfNotNull(entry.version, if (entry.
 @Composable
 private fun RemoveContent(entry: WatchPackage, onClose: () -> Unit, onRemove: () -> Unit) = SheetContent(
     WatchIcons.Minus, entry.title, entry.name + " · " + about(entry),
-    stringResource(if (entry.removable) R.string.wm_remove_explain else R.string.wm_not_removable),
+    stringResource(if (entry.removable) Res.string.wm_remove_explain else Res.string.wm_not_removable),
 ) {
-    if (entry.removable) TwoButtons(stringResource(R.string.wm_uninstall), onClose, onRemove)
-    else BigButton(onClose) { Text(stringResource(R.string.wm_close)) }
+    if (entry.removable) TwoButtons(stringResource(Res.string.wm_uninstall), onClose, onRemove)
+    else BigButton(onClose) { Text(stringResource(Res.string.wm_close)) }
 }
 
 @Composable
 private fun StateContent(state: PackageState, actions: AppsActions) {
-    val close = stringResource(R.string.wm_close)
+    val close = stringResource(Res.string.wm_close)
     when (state) {
         is PackageState.Confirm -> {
             val name = PackageName.of(state.file.name)
             SheetContent(
                 WatchIcons.Download, name.name,
-                listOfNotNull(name.version?.let { stringResource(R.string.wm_version_of, it) }, size(state.file.size)).joinToString(" · "),
-                stringResource(R.string.wm_install_explain),
-            ) { TwoButtons(stringResource(R.string.wm_install), actions.dismiss, actions.install) }
+                listOfNotNull(name.version?.let { stringResource(Res.string.wm_version_of, it) }, size(state.file.size)).joinToString(" · "),
+                stringResource(Res.string.wm_install_explain),
+            ) { TwoButtons(stringResource(Res.string.wm_install), actions.dismiss, actions.install) }
         }
         is PackageState.Sending -> SheetContent(
             WatchIcons.Download, PackageName.of(state.file.name).name,
-            stringResource(R.string.wm_sending_of, size(state.sent), size(state.file.size)), stringResource(R.string.wm_sending),
+            stringResource(Res.string.wm_sending_of, size(state.sent), size(state.file.size)), stringResource(Res.string.wm_sending),
         ) {
             Progress(state.sent.toFloat() / state.file.size)
-            BigButton(actions.cancel, colors = ButtonDefaults.filledTonalButtonColors()) { Text(stringResource(R.string.cancel)) }
+            BigButton(actions.cancel, colors = ButtonDefaults.filledTonalButtonColors()) { Text(hostTexts.cancel) }
         }
         is PackageState.Working -> {
             val removing = state.operation == "remove"
             SheetContent(
                 if (removing) WatchIcons.Minus else WatchIcons.Download, state.job?.name?.ifEmpty { null } ?: state.name, stage(state.job),
-                stringResource(if (removing) R.string.wm_removing else R.string.wm_installing),
+                stringResource(if (removing) Res.string.wm_removing else Res.string.wm_installing),
             ) { Progress(state.job?.percent?.let { it / 100f }) }
         }
         is PackageState.Finished -> {
             val result = state.result
             if (result.ok) SheetContent(
-                WatchIcons.Check, result.name, result.version?.let { stringResource(R.string.wm_version_of, it) },
-                stringResource(if (result.operation == "remove") R.string.wm_removed else R.string.wm_installed),
-            ) { BigButton(actions.dismiss) { Text(stringResource(R.string.wm_done)) } }
+                WatchIcons.Check, result.name, result.version?.let { stringResource(Res.string.wm_version_of, it) },
+                stringResource(if (result.operation == "remove") Res.string.wm_removed else Res.string.wm_installed),
+            ) { BigButton(actions.dismiss) { Text(stringResource(Res.string.wm_done)) } }
             else FailureContent(result.name, Failure(result.error ?: "failed", result.detail), close, actions.dismiss)
         }
         is PackageState.Failed -> FailureContent(state.name, state.failure, close, actions.dismiss)
@@ -253,7 +254,7 @@ private fun StateContent(state: PackageState, actions: AppsActions) {
 
 @Composable
 private fun FailureContent(name: String, failure: Failure, close: String, onClose: () -> Unit) =
-    SheetContent(WatchIcons.Cross, name, stringResource(R.string.wm_failed), failure.text()) {
+    SheetContent(WatchIcons.Cross, name, stringResource(Res.string.wm_failed), failure.text()) {
         failure.detail?.let {
             Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
                 Text(
@@ -272,10 +273,10 @@ private fun FailureContent(name: String, failure: Failure, close: String, onClos
 
 @Composable
 private fun stage(job: Job?): String? = when (job?.stage) {
-    "check" -> R.string.wm_stage_check
-    "unpack" -> R.string.wm_stage_unpack
-    "configure" -> R.string.wm_stage_configure
-    "remove" -> R.string.wm_stage_remove
+    "check" -> Res.string.wm_stage_check
+    "unpack" -> Res.string.wm_stage_unpack
+    "configure" -> Res.string.wm_stage_configure
+    "remove" -> Res.string.wm_stage_remove
     else -> null
 }?.let { stringResource(it) }
 
@@ -352,6 +353,6 @@ private fun TwoButtons(yes: String, onNo: () -> Unit, onYes: () -> Unit) = Row(M
     Button(
         onNo, Modifier.weight(1f).heightIn(min = 72.dp), shape = RoundedCornerShape(36.dp, 14.dp, 14.dp, 36.dp),
         colors = ButtonDefaults.filledTonalButtonColors(),
-    ) { Text(stringResource(R.string.cancel), style = style) }
+    ) { Text(hostTexts.cancel, style = style) }
     Button(onYes, Modifier.weight(1f).heightIn(min = 72.dp), shape = RoundedCornerShape(14.dp, 36.dp, 36.dp, 14.dp)) { Text(yes, style = style) }
 }

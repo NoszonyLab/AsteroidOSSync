@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.asteroidos.sync.R
+import org.asteroidos.sync.shared.*
 import org.asteroidos.sync.ui.SyncTheme
 import org.asteroidos.sync.watchmanager.android.Github
 import org.asteroidos.sync.watchmanager.protocol.Cbor
@@ -146,19 +147,19 @@ class SshTest {
 
     /** Changes the switch, reads the question and says yes */
     private fun question(schema: Schema, key: String, expected: String) {
-        val title = string(if (key == "ssh.enabled") R.string.wm_page_ssh else R.string.wm_ssh_login)
+        val title = string(if (key == "ssh.enabled") Res.string.wm_page_ssh else Res.string.wm_ssh_login)
         page(schema)
         compose.onNode(isToggleable() and hasText(title)).performScrollTo().performClick()
         assertEquals(emptyList<Any>(), host.set)
         assertEquals(1, host.refreshed)
         compose.onNodeWithText(expected).assertExists()
-        val yes = string(if (schema.field(key)!!.value == true) R.string.wm_switch_off else R.string.wm_switch_on)
+        val yes = string(if (schema.field(key)!!.value == true) Res.string.wm_switch_off else Res.string.wm_switch_on)
         compose.onNode(hasClickAction() and hasText(yes) and hasAnyAncestor(isDialog())).performClick()
     }
 
     @Test
     fun offNamesTheConnections() {
-        question(schema(), "ssh.enabled", string(R.string.wm_confirm_ssh_off, "2"))
+        question(schema(), "ssh.enabled", string(Res.string.wm_confirm_ssh_off, "2"))
         assertEquals(listOf("ssh.enabled" to false), host.set)
     }
 
@@ -167,7 +168,7 @@ class SshTest {
         var asked = 0
         val schema = schema()
         compose.setContent { SyncTheme(dynamic = false) { SettingsPages(schema, 16.dp, { asked++ }, null) { host } } }
-        compose.onNodeWithText(string(R.string.wm_page_ssh)).performClick()
+        compose.onNodeWithText(string(Res.string.wm_page_ssh)).performClick()
         compose.waitForIdle()
         assertEquals(1, asked)
     }
@@ -176,44 +177,44 @@ class SshTest {
     fun theQuestionFollowsTheWatch() {
         var schema by mutableStateOf(schema())
         compose.setContent { SyncTheme(dynamic = false) { SettingsPageScreen(schema.pages[0], schema, host, 16.dp) {} } }
-        compose.onNode(isToggleable() and hasText(string(R.string.wm_page_ssh))).performClick()
-        compose.onNodeWithText(string(R.string.wm_confirm_ssh_off, "2")).assertExists()
+        compose.onNode(isToggleable() and hasText(string(Res.string.wm_page_ssh))).performClick()
+        compose.onNodeWithText(string(Res.string.wm_confirm_ssh_off, "2")).assertExists()
         schema = schema(sessions = "7")
-        compose.onNodeWithText(string(R.string.wm_confirm_ssh_off, "7")).assertExists()
+        compose.onNodeWithText(string(Res.string.wm_confirm_ssh_off, "7")).assertExists()
     }
 
     @Test
     fun on() {
-        question(schema(enabled = false), "ssh.enabled", string(R.string.wm_confirm_ssh_on))
+        question(schema(enabled = false), "ssh.enabled", string(Res.string.wm_confirm_ssh_on))
         assertEquals(listOf("ssh.enabled" to true), host.set)
     }
 
     @Test
-    fun onWithOpenLoginIsSaid() = question(schema(enabled = false, login = true), "ssh.enabled", string(R.string.wm_confirm_ssh_login_open))
+    fun onWithOpenLoginIsSaid() = question(schema(enabled = false, login = true), "ssh.enabled", string(Res.string.wm_confirm_ssh_login_open))
 
     @Test
     fun onWithLogin() =
-        question(schema(enabled = false, login = true, passwordSet = true), "ssh.enabled", string(R.string.wm_confirm_ssh_on_login))
+        question(schema(enabled = false, login = true, passwordSet = true), "ssh.enabled", string(Res.string.wm_confirm_ssh_on_login))
 
     @Test
-    fun loginWithoutAPasswordIsSaid() = question(schema(), "ssh.password", string(R.string.wm_confirm_ssh_login_open))
+    fun loginWithoutAPasswordIsSaid() = question(schema(), "ssh.password", string(Res.string.wm_confirm_ssh_login_open))
 
     @Test
-    fun loginWithAnUnknownPasswordIsSaidToo() = question(schema(passwordSet = null), "ssh.password", string(R.string.wm_confirm_ssh_login_open))
+    fun loginWithAnUnknownPasswordIsSaidToo() = question(schema(passwordSet = null), "ssh.password", string(Res.string.wm_confirm_ssh_login_open))
 
     @Test
     fun loginWithAPassword() {
-        question(schema(passwordSet = true), "ssh.password", string(R.string.wm_confirm_ssh_login))
+        question(schema(passwordSet = true), "ssh.password", string(Res.string.wm_confirm_ssh_login))
         assertEquals(listOf("ssh.password" to true), host.set)
     }
 
     @Test
-    fun loginOff() = question(schema(login = true), "ssh.password", string(R.string.wm_confirm_ssh_login_off))
+    fun loginOff() = question(schema(login = true), "ssh.password", string(Res.string.wm_confirm_ssh_login_off))
 
     @Test
     fun noLoginWithoutSsh() {
         page(schema(enabled = false))
-        compose.onNode(isToggleable() and hasText(string(R.string.wm_ssh_login))).assertIsNotEnabled()
+        compose.onNode(isToggleable() and hasText(string(Res.string.wm_ssh_login))).assertIsNotEnabled()
     }
 
     @Test
@@ -222,9 +223,9 @@ class SshTest {
         assertNull(state.values)
         assertNull(state.problem)
         for ((pass, again, problem) in listOf(
-            Triple("short", "short", R.string.wm_password_rules), Triple("zażółć gęślą", "zażółć gęślą", R.string.wm_password_rules),
-            Triple(" leading1", " leading1", R.string.wm_password_rules), Triple("x".repeat(65), "x".repeat(65), R.string.wm_password_rules),
-            Triple("Correct horse", "Correct horsf", R.string.wm_password_differ), Triple("Correct horse", "", R.string.wm_password_differ),
+            Triple("short", "short", Res.string.wm_password_rules), Triple("zażółć gęślą", "zażółć gęślą", Res.string.wm_password_rules),
+            Triple(" leading1", " leading1", Res.string.wm_password_rules), Triple("x".repeat(65), "x".repeat(65), Res.string.wm_password_rules),
+            Triple("Correct horse", "Correct horsf", Res.string.wm_password_differ), Triple("Correct horse", "", Res.string.wm_password_differ),
         )) {
             state.typed["pass"] = pass
             state.typed["again"] = again
@@ -243,13 +244,13 @@ class SshTest {
     fun aPasswordIsHidden() {
         val state = state(schema(), "ssh.set_password")
         form("ssh.set_password", state)
-        compose.onNode(hasSetTextAction() and hasText(string(R.string.wm_password))).performTextReplacement("s3cret-Password")
+        compose.onNode(hasSetTextAction() and hasText(string(Res.string.wm_password))).performTextReplacement("s3cret-Password")
         compose.waitForIdle()
         assertEquals("s3cret-Password", state.typed["pass"])
-        val shown = compose.onNode(hasSetTextAction() and hasText(string(R.string.wm_password))).fetchSemanticsNode().config
+        val shown = compose.onNode(hasSetTextAction() and hasText(string(Res.string.wm_password))).fetchSemanticsNode().config
         assertTrue(SemanticsProperties.Password in shown)
         assertEquals("\u2022".repeat(15), shown[SemanticsProperties.EditableText].text)
-        compose.onNodeWithText(string(R.string.wm_password_differ)).assertExists()
+        compose.onNodeWithText(string(Res.string.wm_password_differ)).assertExists()
     }
 
     @Test
@@ -272,7 +273,7 @@ class SshTest {
         form("ssh.remove", state)
         compose.onNode(hasText("service")).assertIsNotEnabled()
         compose.onNode(hasText("ssh-rsa 3072 SHA256:a", substring = true)).assertExists()
-        compose.onNode(hasText(string(R.string.wm_key_fixed), substring = true)).assertExists()
+        compose.onNode(hasText(string(Res.string.wm_key_fixed), substring = true)).assertExists()
         compose.onNode(hasText("laptop")).assertIsEnabled().performClick()
         assertEquals(mapOf("id" to "ceres/SHA256:b"), state.values)
     }
@@ -289,32 +290,32 @@ class SshTest {
         compose.onNode(hasSetTextAction()).performTextReplacement("-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA")
         compose.waitForIdle()
         assertEquals("", text())
-        compose.onNodeWithText(string(R.string.wm_err_private_key)).assertExists()
+        compose.onNodeWithText(string(Res.string.wm_err_private_key)).assertExists()
         compose.onNode(hasSetTextAction()).performTextReplacement(KEY)
         compose.waitForIdle()
         assertEquals(KEY, text())
-        compose.onNodeWithText(string(R.string.wm_key_hint)).assertExists()
+        compose.onNodeWithText(string(Res.string.wm_key_hint)).assertExists()
     }
 
     @Test
     fun keysOfGithub() {
         val other = "ssh-rsa BBBB"
         val text = input { if (it == "octocat") listOf(KEY, other) else if (it == "nobody") emptyList() else throw IOException() }
-        compose.onNodeWithText(string(R.string.wm_key_github)).performClick()
-        val name = compose.onNode(hasSetTextAction() and hasText(string(R.string.wm_key_github_name)))
-        val search = compose.onNodeWithText(string(R.string.wm_key_github_search))
+        compose.onNodeWithText(string(Res.string.wm_key_github)).performClick()
+        val name = compose.onNode(hasSetTextAction() and hasText(string(Res.string.wm_key_github_name)))
+        val search = compose.onNodeWithText(string(Res.string.wm_key_github_search))
         search.assertIsNotEnabled()
         name.performTextReplacement("a/b")
         search.assertIsNotEnabled()
         name.performTextReplacement("nobody")
         search.assertIsEnabled().performClick()
-        compose.onNodeWithText(string(R.string.wm_key_github_none)).assertExists()
+        compose.onNodeWithText(string(Res.string.wm_key_github_none)).assertExists()
         name.performTextReplacement("offline")
         search.performClick()
-        compose.onNodeWithText(string(R.string.wm_key_github_network)).assertExists()
+        compose.onNodeWithText(string(Res.string.wm_key_github_network)).assertExists()
         name.performTextReplacement("octocat")
         search.performClick()
-        compose.onNodeWithText(string(R.string.wm_key_github_compare)).assertExists()
+        compose.onNodeWithText(string(Res.string.wm_key_github_compare)).assertExists()
         // Nothing is chosen before somebody does it
         assertEquals("", text())
         compose.onNode(hasText(Github.fingerprint(other)!!)).performClick()
@@ -329,15 +330,15 @@ class SshTest {
         name.performTextReplacement("octocat")
         search.performClick()
         compose.onNode(hasText(Github.fingerprint(other)!!)).performClick()
-        repeat(2) { compose.onNodeWithText(string(R.string.wm_key_github)).performClick() }
+        repeat(2) { compose.onNodeWithText(string(Res.string.wm_key_github)).performClick() }
         compose.waitForIdle()
         assertEquals(other, text())
-        compose.onNode(hasSetTextAction() and hasText(string(R.string.wm_key_github_name))).performTextReplacement("bob")
+        compose.onNode(hasSetTextAction() and hasText(string(Res.string.wm_key_github_name))).performTextReplacement("bob")
         compose.waitForIdle()
         assertEquals("", text())
         // What somebody has typed stays
         compose.onNode(hasSetTextAction() and hasText("Key")).performTextReplacement(KEY)
-        compose.onNode(hasSetTextAction() and hasText(string(R.string.wm_key_github_name))).performTextReplacement("carol")
+        compose.onNode(hasSetTextAction() and hasText(string(Res.string.wm_key_github_name))).performTextReplacement("carol")
         compose.waitForIdle()
         assertEquals(KEY, text())
     }
@@ -375,7 +376,7 @@ class SshTest {
     @Test
     fun codes() {
         for (code in listOf("bad_key", "weak_key", "private_key", "exists", "full"))
-            assertNotEquals(code, R.string.wm_err_other, failureText(Failure(code)))
-        assertTrue(failureText(Failure("nothing_known")) == R.string.wm_err_other)
+            assertNotEquals(code, Res.string.wm_err_other, failureText(Failure(code)))
+        assertTrue(failureText(Failure("nothing_known")) == Res.string.wm_err_other)
     }
 }

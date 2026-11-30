@@ -38,12 +38,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.asteroidos.sync.R
+import org.asteroidos.sync.shared.*
+import org.asteroidos.sync.ui.hostTexts
 import org.asteroidos.sync.watchmanager.android.Github
 import org.asteroidos.sync.watchmanager.model.PublicKey
 import java.io.IOException
@@ -51,8 +53,8 @@ import java.io.IOException
 private const val FILE_MAX = 16384
 
 private val problems = mapOf(
-    PublicKey.Problem.PRIVATE to R.string.wm_err_private_key,
-    PublicKey.Problem.BAD to R.string.wm_err_bad_key,
+    PublicKey.Problem.PRIVATE to Res.string.wm_err_private_key,
+    PublicKey.Problem.BAD to Res.string.wm_err_bad_key,
 )
 
 /** A public key: pasted, of a file, of an account on GitHub */
@@ -61,7 +63,7 @@ internal fun KeyInput(title: String, text: String, onChange: (String) -> Unit, f
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val context = LocalContext.current
         val scope = rememberCoroutineScope()
-        var message by remember { mutableStateOf<Int?>(null) }
+        var message by remember { mutableStateOf<StringResource?>(null) }
         var github by remember { mutableStateOf(false) }
         // Also after the list is closed and open again
         var picked by remember { mutableStateOf("") }
@@ -69,7 +71,7 @@ internal fun KeyInput(title: String, text: String, onChange: (String) -> Unit, f
             message = null
             // Not even in the field: it would stay in what the keyboard remembers
             if (PublicKey.problem(new) == PublicKey.Problem.PRIVATE) {
-                message = R.string.wm_err_private_key
+                message = Res.string.wm_err_private_key
                 onChange("")
             } else {
                 onChange(new)
@@ -86,18 +88,18 @@ internal fun KeyInput(title: String, text: String, onChange: (String) -> Unit, f
                         null
                     }
                 }
-                if (read == null) message = R.string.wm_err_read else change(read.trim())
+                if (read == null) message = Res.string.wm_err_read else change(read.trim())
             }
         }
         val shown = message ?: if (text.isEmpty()) null else problems[PublicKey.problem(text)]
         OutlinedTextField(
             text, change, Modifier.fillMaxWidth(), label = { Text(title) }, isError = shown != null, maxLines = 5,
-            supportingText = { Text(stringResource(shown ?: R.string.wm_key_hint)) },
+            supportingText = { Text(stringResource(shown ?: Res.string.wm_key_hint)) },
             keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilledTonalButton({ file.launch(arrayOf("*/*")) }) { Text(stringResource(R.string.wm_key_file)) }
-            FilledTonalButton({ github = !github }) { Text(stringResource(R.string.wm_key_github)) }
+            FilledTonalButton({ file.launch(arrayOf("*/*")) }) { Text(stringResource(Res.string.wm_key_file)) }
+            FilledTonalButton({ github = !github }) { Text(stringResource(Res.string.wm_key_github)) }
         }
         if (github) GithubKeys(text, find, { if (text == picked) change("") }) {
             picked = it
@@ -110,7 +112,7 @@ private fun GithubKeys(text: String, find: suspend (String) -> List<String>, onN
     val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf("") }
     var found by remember { mutableStateOf(emptyList<String>()) }
-    var message by remember { mutableStateOf<Int?>(null) }
+    var message by remember { mutableStateOf<StringResource?>(null) }
     var searching by remember { mutableStateOf(false) }
     val valid = PublicKey.isGithubName(name.trim())
     OutlinedTextField(
@@ -121,7 +123,7 @@ private fun GithubKeys(text: String, find: suspend (String) -> List<String>, onN
             found = emptyList()
             message = null
         },
-        Modifier.fillMaxWidth(), enabled = !searching, label = { Text(stringResource(R.string.wm_key_github_name)) }, singleLine = true,
+        Modifier.fillMaxWidth(), enabled = !searching, label = { Text(stringResource(Res.string.wm_key_github_name)) }, singleLine = true,
         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
     )
     FilledTonalButton(
@@ -131,16 +133,16 @@ private fun GithubKeys(text: String, find: suspend (String) -> List<String>, onN
             scope.launch {
                 try {
                     found = find(name.trim())
-                    message = if (found.isEmpty()) R.string.wm_key_github_none else R.string.wm_key_github_compare
+                    message = if (found.isEmpty()) Res.string.wm_key_github_none else Res.string.wm_key_github_compare
                 } catch (_: IOException) {
-                    message = R.string.wm_key_github_network
+                    message = Res.string.wm_key_github_network
                 } finally {
                     searching = false
                 }
             }
         },
         enabled = valid && !searching,
-    ) { Text(stringResource(R.string.wm_key_github_search)) }
+    ) { Text(stringResource(Res.string.wm_key_github_search)) }
     message?.let { Text(stringResource(it), style = MaterialTheme.typography.bodyMedium) }
     Column(Modifier.selectableGroup()) {
         found.forEach { line ->

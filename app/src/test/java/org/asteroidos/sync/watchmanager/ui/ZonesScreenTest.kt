@@ -48,6 +48,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
 import java.util.TimeZone
 import org.asteroidos.sync.R
+import org.asteroidos.sync.shared.*
 import org.asteroidos.sync.ui.SyncTheme
 import org.asteroidos.sync.watchmanager.protocol.Item
 import org.asteroidos.sync.watchmanager.protocol.Schema
@@ -129,8 +130,8 @@ class ZonesScreenTest {
     fun nothingThatMatches() {
         page()
         search("atlantis")
-        compose.onNodeWithText(string(R.string.wm_no_zone, "atlantis")).assertIsDisplayed()
-        compose.onNodeWithContentDescription(string(R.string.wm_clear)).performClick()
+        compose.onNodeWithText(string(Res.string.wm_no_zone, "atlantis")).assertIsDisplayed()
+        compose.onNodeWithContentDescription(string(Res.string.wm_clear)).performClick()
         compose.onNodeWithText("Africa").assertExists()
         assertEquals(0, count())
     }
@@ -142,11 +143,11 @@ class ZonesScreenTest {
             SyncTheme(dynamic = false) { ZonesScreen("Time zone", items, selected, true, 16.dp, {}, {}, now, TimeZone.getTimeZone("Europe/Warsaw")) }
         }
         search("war")
-        compose.onNodeWithText(string(R.string.wm_loading)).assertExists()
+        compose.onNodeWithText(string(Res.string.wm_loading)).assertExists()
         assertEquals(0, compose.onAllNodes(hasText("No time zone", substring = true)).fetchSemanticsNodes().size)
         items = sampleZones
         wait("Warsaw")
-        compose.onNodeWithText(string(R.string.wm_found, 1)).assertIsDisplayed()
+        compose.onNodeWithText(string(Res.string.wm_found, 1)).assertIsDisplayed()
         // Another watch
         items = null
         compose.waitForIdle()
@@ -178,11 +179,11 @@ class ZonesScreenTest {
     @Test
     fun theZoneOfThePhoneIsOffered() {
         page("Asia/Tokyo")
-        compose.onNodeWithText(string(R.string.wm_zone_phone, "Tokyo")).performClick()
+        compose.onNodeWithText(string(Res.string.wm_zone_phone, "Tokyo")).performClick()
         assertEquals(listOf("Asia/Tokyo"), picked)
         selected = "Asia/Tokyo"
         compose.waitForIdle()
-        assertEquals(0, compose.onAllNodes(hasText(string(R.string.wm_zone_phone, "Tokyo"))).fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodes(hasText(string(Res.string.wm_zone_phone, "Tokyo"))).fetchSemanticsNodes().size)
     }
 
     @Test
@@ -195,7 +196,7 @@ class ZonesScreenTest {
     fun whatCannotBeSetIsOnlyShown() {
         enabled = false
         page("Asia/Tokyo")
-        compose.onNodeWithText(string(R.string.wm_unavailable), substring = true).assertIsDisplayed()
+        compose.onNodeWithText(string(Res.string.wm_unavailable), substring = true).assertIsDisplayed()
         search("tokyo")
         compose.onNode(hasText("Tokyo")).assertIsNotEnabled().performClick()
         assertTrue(picked.isEmpty())
@@ -304,7 +305,7 @@ class ZonesScreenTest {
         search("berlin")
         compose.onNode(hasText("Berlin")).performClick()
         assertTrue(hosts.last().set.isEmpty())
-        compose.onNodeWithText(string(R.string.wm_confirm_title)).assertIsDisplayed()
+        compose.onNodeWithText(string(Res.string.wm_confirm_title)).assertIsDisplayed()
     }
 
     /** With other fields on its page it is chosen as before */

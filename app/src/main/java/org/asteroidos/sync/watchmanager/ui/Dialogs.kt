@@ -50,13 +50,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import org.asteroidos.sync.R
+import org.asteroidos.sync.shared.*
+import org.asteroidos.sync.ui.hostTexts
 import org.asteroidos.sync.watchmanager.model.PublicKey
 import org.asteroidos.sync.watchmanager.protocol.Item
 import org.asteroidos.sync.watchmanager.protocol.Schema
@@ -94,17 +96,17 @@ fun ListDialog(title: String, entries: List<Pair<String, String>>?, selected: St
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (entries == null) {
-                    Text(stringResource(R.string.wm_loading))
+                    Text(stringResource(Res.string.wm_loading))
                     return@Column
                 }
                 if (entries.size >= SEARCH_FROM) OutlinedTextField(
-                    search, { search = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.wm_search)) }, singleLine = true,
+                    search, { search = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(Res.string.wm_search)) }, singleLine = true,
                 )
                 val found = if (search.isBlank()) entries
                 else search.trim().replace(' ', '_').let { wanted ->
                     entries.filter { (id, label) -> id.contains(wanted, true) || label.replace(' ', '_').contains(wanted, true) }
                 }
-                if (found.isEmpty()) Text(stringResource(R.string.wm_nothing_found))
+                if (found.isEmpty()) Text(stringResource(Res.string.wm_nothing_found))
                 val state = rememberLazyListState(maxOf(0, entries.indexOfFirst { it.first == selected }))
                 LaunchedEffect(search) { if (search.isNotBlank()) state.scrollToItem(0) }
                 LazyColumn(Modifier.selectableGroup(), state) {
@@ -112,7 +114,7 @@ fun ListDialog(title: String, entries: List<Pair<String, String>>?, selected: St
                 }
             }
         },
-        confirmButton = { FilledTonalButton(onClose) { Text(stringResource(R.string.cancel)) } },
+        confirmButton = { FilledTonalButton(onClose) { Text(hostTexts.cancel) } },
     )
 }
 
@@ -164,19 +166,19 @@ class ArgumentsState(private val key: String, private val arguments: List<Schema
     /** What to send; null while something is missing */
     val values: Map<String, Any?>?
         get() = arguments.associate { it.key to argumentValue(it, if (key == ADD_KEY && it.key == "key") keyLine() else typed[it.key]) }
-            .takeIf { null !in it.values && problem != R.string.wm_password_differ && problem != R.string.wm_password_rules }?.filterValues { it != Unit }
+            .takeIf { null !in it.values && problem != Res.string.wm_password_differ && problem != Res.string.wm_password_rules }?.filterValues { it != Unit }
 
     private fun keyLine() = PublicKey.line(typed["key"] as? String ?: "")
 
     /** What is wrong with the whole, beyond a single argument; nothing while nothing is typed */
-    val problem: Int?
+    val problem: StringResource?
         get() {
             if (key != SET_PASSWORD) return null
             val pass = typed["pass"] as? String ?: ""
             return when {
                 pass.isEmpty() -> null
-                pass.any { it !in ' '..'~' } || pass.trim() != pass || pass.length !in 8..64 -> R.string.wm_password_rules
-                pass != typed["again"] -> R.string.wm_password_differ
+                pass.any { it !in ' '..'~' } || pass.trim() != pass || pass.length !in 8..64 -> Res.string.wm_password_rules
+                pass != typed["again"] -> Res.string.wm_password_differ
                 else -> null
             }
         }
@@ -196,16 +198,16 @@ fun ArgumentsDialog(field: Schema.Field, type: FieldType.Action, host: FieldHost
             Button({
                 onClose()
                 onDone(values!!)
-            }, enabled = values != null) { Text(stringResource(android.R.string.ok)) }
+            }, enabled = values != null) { Text(hostTexts.ok) }
         },
-        dismissButton = { FilledTonalButton(onClose) { Text(stringResource(R.string.cancel)) } },
+        dismissButton = { FilledTonalButton(onClose) { Text(hostTexts.cancel) } },
     )
 }
 
 @Composable
 fun ArgumentsForm(field: Schema.Field, type: FieldType.Action, state: ArgumentsState, host: FieldHost) =
     Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
-        if (field.confirm) Text(field.question ?: stringResource(R.string.wm_confirm_title))
+        if (field.confirm) Text(field.question ?: stringResource(Res.string.wm_confirm_title))
         type.arguments.forEach { argument ->
             ArgumentInput(field, argument, state.typed[argument.key], host) { state.typed[argument.key] = it }
         }
@@ -214,7 +216,7 @@ fun ArgumentsForm(field: Schema.Field, type: FieldType.Action, state: ArgumentsS
 
 @Composable
 private fun ArgumentInput(field: Schema.Field, argument: Schema.Argument, typed: Any?, host: FieldHost, onChange: (Any?) -> Unit) {
-    val title = field.title(argument).let { if (argument.optional) stringResource(R.string.wm_optional, it) else it }
+    val title = field.title(argument).let { if (argument.optional) stringResource(Res.string.wm_optional, it) else it }
     val valid = argumentValue(argument, typed) != null
     val type = (argument.type as? ArgumentType.Of)?.type
     val text = argument.type as? ArgumentType.Text
@@ -250,10 +252,10 @@ private fun ArgumentInput(field: Schema.Field, argument: Schema.Argument, typed:
             val items by host.collect(type.list)
             Text(title, Modifier.padding(bottom = 4.dp), style = MaterialTheme.typography.titleSmall)
             val shown = items?.let { usable(field.key, it) }
-            if (shown == null) Text(stringResource(R.string.wm_loading))
-            else if (shown.isEmpty()) Text(stringResource(R.string.wm_nothing_found))
+            if (shown == null) Text(stringResource(Res.string.wm_loading))
+            else if (shown.isEmpty()) Text(stringResource(Res.string.wm_nothing_found))
             shown?.forEach { item ->
-                val below = listOfNotNull(item.account, item.detail, if (item.fixed) stringResource(R.string.wm_key_fixed) else null)
+                val below = listOfNotNull(item.account, item.detail, if (item.fixed) stringResource(Res.string.wm_key_fixed) else null)
                 RadioRow(
                     item.label, item.id == typed, if (type.list == "networks") "${item.strength}%" else null,
                     below.joinToString("\n").ifEmpty { null }, !item.fixed,

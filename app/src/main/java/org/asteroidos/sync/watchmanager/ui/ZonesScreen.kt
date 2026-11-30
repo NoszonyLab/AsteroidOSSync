@@ -67,7 +67,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.res.stringResource
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -90,7 +91,8 @@ import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import org.asteroidos.sync.R
+import org.asteroidos.sync.shared.*
+import org.asteroidos.sync.ui.hostTexts
 import org.asteroidos.sync.ui.BigButton
 import org.asteroidos.sync.ui.Fade
 import org.asteroidos.sync.ui.FittingText
@@ -191,7 +193,7 @@ fun ZonesScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
         ) {
-            RoundButton(SyncIcons.Back, stringResource(R.string.back), onBack, Modifier.size(56.dp))
+            RoundButton(SyncIcons.Back, hostTexts.back, onBack, Modifier.size(56.dp))
             SearchField(query, Modifier.weight(1f)) { query = it }
         }
         LazyColumn(
@@ -202,7 +204,7 @@ fun ZonesScreen(
             if (searching) {
                 if (shown != null) item("found") {
                     Text(
-                        if (shown.isEmpty()) stringResource(R.string.wm_no_zone, query.trim()) else stringResource(R.string.wm_found, shown.size),
+                        if (shown.isEmpty()) stringResource(Res.string.wm_no_zone, query.trim()) else stringResource(Res.string.wm_found, shown.size),
                         Modifier
                             .padding(horizontal = 8.dp, vertical = 8.dp)
                             .semantics { liveRegion = LiveRegionMode.Polite },
@@ -216,11 +218,11 @@ fun ZonesScreen(
                     if (suggested != null && enabled) BigButton(
                         { pick(suggested.id) }, height = 64.dp, colors = ButtonDefaults.filledTonalButtonColors(),
                         style = MaterialTheme.typography.titleMedium,
-                    ) { Text(stringResource(R.string.wm_zone_phone, suggested.city)) }
+                    ) { Text(stringResource(Res.string.wm_zone_phone, suggested.city)) }
                 }
             }
-            if (groups == null) item("loading") { Note(stringResource(R.string.wm_loading)) }
-            else if (groups.isEmpty() && !searching) item("loading") { Note(stringResource(R.string.wm_nothing_found)) }
+            if (groups == null) item("loading") { Note(stringResource(Res.string.wm_loading)) }
+            else if (groups.isEmpty() && !searching) item("loading") { Note(stringResource(Res.string.wm_nothing_found)) }
             groups?.forEach { (region, its) ->
                 stickyHeader("region/" + region.name) { RegionHeading(titles.getValue(region)) }
                 itemsIndexed(its, { _, zone -> "zone/" + zone.id }) { index, zone ->
@@ -238,10 +240,10 @@ private fun SearchField(query: String, modifier: Modifier, onChange: (String) ->
     TextField(
         query, onChange, modifier,
         textStyle = MaterialTheme.typography.bodyLarge,
-        placeholder = { Text(stringResource(R.string.wm_zone_search), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge) },
+        placeholder = { Text(stringResource(Res.string.wm_zone_search), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge) },
         leadingIcon = { Icon(WatchIcons.Search, null) },
         trailingIcon = if (query.isEmpty()) null else {
-            { IconButton({ onChange("") }) { Icon(WatchIcons.Cross, stringResource(R.string.wm_clear)) } }
+            { IconButton({ onChange("") }) { Icon(WatchIcons.Cross, stringResource(Res.string.wm_clear)) } }
         },
         singleLine = true,
         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
@@ -284,7 +286,7 @@ private fun ChosenZone(zone: Zone, now: Long, enabled: Boolean, time: (Calendar)
                         Text(placeText(shown, now), style = MaterialTheme.typography.bodyLarge)
                     }
                     if (calendar != null) FittingText(time(calendar), MaterialTheme.typography.displayMedium)
-                    if (!enabled) Text(stringResource(R.string.wm_unavailable), style = MaterialTheme.typography.bodyMedium)
+                    if (!enabled) Text(stringResource(Res.string.wm_unavailable), style = MaterialTheme.typography.bodyMedium)
                 }
                 if (calendar != null) ZoneClock(calendar, Modifier.size(116.dp))
             }
@@ -361,8 +363,8 @@ private fun ZoneRow(
 }
 
 /** Whether it is another day there than on the phone */
-private fun day(there: Calendar, now: Long, phone: TimeZone): Int? {
+private fun day(there: Calendar, now: Long, phone: TimeZone): StringResource? {
     val here = Calendar.getInstance(phone).apply { timeInMillis = now }
     val days = (there[Calendar.YEAR] - here[Calendar.YEAR]).takeIf { it != 0 } ?: (there[Calendar.DAY_OF_YEAR] - here[Calendar.DAY_OF_YEAR])
-    return if (days > 0) R.string.wm_tomorrow else if (days < 0) R.string.wm_yesterday else null
+    return if (days > 0) Res.string.wm_tomorrow else if (days < 0) Res.string.wm_yesterday else null
 }

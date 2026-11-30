@@ -26,7 +26,10 @@ import android.graphics.PointF
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
 import org.asteroidos.sync.watchmanager.protocol.Cbor
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.getString
 import org.asteroidos.sync.watchmanager.protocol.Item
 import org.asteroidos.sync.watchmanager.protocol.Schema
 import kotlin.math.cos
@@ -190,3 +193,5 @@ val sampleBody: Map<String, Any?> =
                     mapOf("id" to "empty", "label" to "Nothing that is known", "fields" to listOf(mapOf("key" to "x", "type" to "hologram", "label" to "x"))),
                 ),
             )
+
+fun string(id: StringResource, vararg arguments: Any): String = runBlocking { getString(id, *arguments) }

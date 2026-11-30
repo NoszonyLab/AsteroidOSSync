@@ -43,6 +43,8 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import org.asteroidos.sync.watchmanager.ui.string
+import org.asteroidos.sync.shared.*
 import org.asteroidos.sync.asteroid.IAsteroidDevice.ConnectionState
 import org.asteroidos.sync.connectivity.IConnectivityService
 import org.asteroidos.sync.services.SynchronizationService
@@ -284,7 +286,7 @@ class MainPlacesTest {
     fun aChosenPictureOutlivesTheConnection() {
         WatchManager.of(app).picture.value = Bitmap.createBitmap(20, 20, Bitmap.Config.ARGB_8888)
         settle()
-        val title = app.getString(R.string.wm_crop_title)
+        val title = string(Res.string.wm_crop_title)
         compose.onNodeWithText(title).assertExists()
         status(ConnectionState.STATUS_DISCONNECTED)
         settle()

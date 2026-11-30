@@ -71,7 +71,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.LookaheadScope
-import androidx.compose.ui.res.stringResource
+import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -79,7 +79,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.StateFlow
-import org.asteroidos.sync.R
+import org.asteroidos.sync.shared.*
+import org.asteroidos.sync.ui.hostTexts
 import org.asteroidos.sync.ui.SyncIcons
 import org.asteroidos.sync.watchmanager.protocol.Item
 import org.asteroidos.sync.watchmanager.protocol.Schema
@@ -153,7 +154,7 @@ fun Field(field: Schema.Field, index: Int, count: Int, enabled: Boolean, host: F
         } else host.set(field.key, value)
     }
     waiting?.let { value ->
-        val yes = (value as? Boolean)?.let { stringResource(if (it) R.string.wm_switch_on else R.string.wm_switch_off) }
+        val yes = (value as? Boolean)?.let { stringResource(if (it) Res.string.wm_switch_on else Res.string.wm_switch_off) }
         Question(field, { waiting = null }, schema?.question(field, value), yes) { host.set(field.key, value) }
     }
     val type = field.type
@@ -171,9 +172,9 @@ fun Field(field: Schema.Field, index: Int, count: Int, enabled: Boolean, host: F
 @Composable
 private fun TextField(field: Schema.Field, index: Int, count: Int) = Card(index, count) {
     val text = when (val value = field.value) {
-        null -> stringResource(if (field.available) R.string.wm_unknown else R.string.wm_unavailable)
-        true -> stringResource(R.string.wm_on)
-        false -> stringResource(R.string.wm_off)
+        null -> stringResource(if (field.available) Res.string.wm_unknown else Res.string.wm_unavailable)
+        true -> stringResource(Res.string.wm_on)
+        false -> stringResource(Res.string.wm_off)
         is List<*> -> value.joinToString(", ")
         is Long -> value.toString() + unit(field.type)
         else -> value.toString()
@@ -216,7 +217,7 @@ private fun Unavailable(field: Schema.Field) {
         exit = fadeOut(scheme.fastEffectsSpec()) + shrinkVertically(scheme.defaultSpatialSpec()),
     ) {
         Text(
-            stringResource(R.string.wm_unavailable), color = MaterialTheme.colorScheme.onSurfaceVariant,
+            stringResource(Res.string.wm_unavailable), color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodyMedium,
         )
     }
@@ -325,10 +326,10 @@ private fun ChosenRow(field: Schema.Field, value: String?, enabled: Boolean, onC
         Arrangement.spacedBy(16.dp),
     ) {
         Label(field.title)
-        ValueText(value ?: stringResource(R.string.wm_unknown), Modifier.weight(1f))
+        ValueText(value ?: stringResource(Res.string.wm_unknown), Modifier.weight(1f))
     }
     Unavailable(field)
-    ActionButton(stringResource(R.string.wm_change), enabled, Modifier.padding(top = 12.dp), onClick = onClick)
+    ActionButton(stringResource(Res.string.wm_change), enabled, Modifier.padding(top = 12.dp), onClick = onClick)
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -363,14 +364,14 @@ private fun OrderField(field: Schema.Field, type: FieldType.Order, index: Int, c
                             // Where nothing can be left out, one is put in the place of another
                             Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
                             IconButton({ set(value.swapped(at, at - 1)) }, enabled = enabled && at > 0) {
-                                Icon(WatchIcons.Up, stringResource(R.string.wm_move_up) + ": " + title)
+                                Icon(WatchIcons.Up, stringResource(Res.string.wm_move_up) + ": " + title)
                             }
                             IconButton({ set(value.swapped(at, at + 1)) }, enabled = enabled && at < value.lastIndex) {
-                                Icon(WatchIcons.Down, stringResource(R.string.wm_move_down) + ": " + title)
+                                Icon(WatchIcons.Down, stringResource(Res.string.wm_move_down) + ": " + title)
                             }
                             if (value.size > type.min) IconButton({ set(value - id) }, enabled = enabled) {
-                                Icon(WatchIcons.Cross, stringResource(R.string.wm_remove) + ": " + title)
-                            } else Menu(field, type, value, stringResource(R.string.wm_change) + ": " + title, enabled) { new ->
+                                Icon(WatchIcons.Cross, stringResource(Res.string.wm_remove) + ": " + title)
+                            } else Menu(field, type, value, stringResource(Res.string.wm_change) + ": " + title, enabled) { new ->
                                 set(value.map { if (it == id) new else it })
                             }
                         }
@@ -381,7 +382,7 @@ private fun OrderField(field: Schema.Field, type: FieldType.Order, index: Int, c
         if (value.size < type.max) {
             var open by remember { mutableStateOf(false) }
             Box {
-                TextButton({ open = true }, enabled = enabled) { Text(stringResource(R.string.wm_add)) }
+                TextButton({ open = true }, enabled = enabled) { Text(stringResource(Res.string.wm_add)) }
                 OptionMenu(field, type, value, open, { open = false }) { set(value + it) }
             }
         }
@@ -449,12 +450,12 @@ private fun ActionField(field: Schema.Field, type: FieldType.Action, index: Int,
 fun Question(field: Schema.Field, onClose: () -> Unit, question: String? = null, yes: String? = null, onYes: () -> Unit) = AlertDialog(
     onDismissRequest = onClose,
     title = { Text(field.title) },
-    text = { Text(question ?: field.question ?: stringResource(R.string.wm_confirm_title)) },
+    text = { Text(question ?: field.question ?: stringResource(Res.string.wm_confirm_title)) },
     confirmButton = {
         Button({
             onClose()
             onYes()
         }) { Text(yes ?: field.title) }
     },
-    dismissButton = { FilledTonalButton(onClose) { Text(stringResource(R.string.cancel)) } },
+    dismissButton = { FilledTonalButton(onClose) { Text(hostTexts.cancel) } },
 )

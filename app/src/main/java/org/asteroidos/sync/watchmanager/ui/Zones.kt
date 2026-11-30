@@ -20,8 +20,9 @@ package org.asteroidos.sync.watchmanager.ui
 
 import android.icu.text.TimeZoneNames
 import android.icu.util.TimeZone
-import androidx.annotation.StringRes
-import org.asteroidos.sync.R
+import org.jetbrains.compose.resources.StringResource
+import org.asteroidos.sync.shared.*
+import org.asteroidos.sync.ui.hostTexts
 import org.asteroidos.sync.watchmanager.protocol.Item
 import java.text.Collator
 import java.text.Normalizer
@@ -30,20 +31,20 @@ import java.util.Locale
 import kotlin.math.abs
 
 /** The first part of a name, and what the list is divided by */
-enum class ZoneRegion(val id: String, @StringRes val title: Int) {
-    AFRICA("Africa", R.string.wm_region_africa),
-    AMERICA("America", R.string.wm_region_america),
-    ANTARCTICA("Antarctica", R.string.wm_region_antarctica),
-    ARCTIC("Arctic", R.string.wm_region_arctic),
-    ASIA("Asia", R.string.wm_region_asia),
-    ATLANTIC("Atlantic", R.string.wm_region_atlantic),
-    AUSTRALIA("Australia", R.string.wm_region_australia),
-    EUROPE("Europe", R.string.wm_region_europe),
-    INDIAN("Indian", R.string.wm_region_indian),
-    PACIFIC("Pacific", R.string.wm_region_pacific),
+enum class ZoneRegion(val id: String, val title: StringResource) {
+    AFRICA("Africa", Res.string.wm_region_africa),
+    AMERICA("America", Res.string.wm_region_america),
+    ANTARCTICA("Antarctica", Res.string.wm_region_antarctica),
+    ARCTIC("Arctic", Res.string.wm_region_arctic),
+    ASIA("Asia", Res.string.wm_region_asia),
+    ATLANTIC("Atlantic", Res.string.wm_region_atlantic),
+    AUSTRALIA("Australia", Res.string.wm_region_australia),
+    EUROPE("Europe", Res.string.wm_region_europe),
+    INDIAN("Indian", Res.string.wm_region_indian),
+    PACIFIC("Pacific", Res.string.wm_region_pacific),
 
     /** Names that are no places, and those of former lists */
-    OTHER("", R.string.wm_region_other)
+    OTHER("", Res.string.wm_region_other)
 }
 
 /** A zone of the watch; [zone] is null when the phone does not know it, and then only its name is shown */

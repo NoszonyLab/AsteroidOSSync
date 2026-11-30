@@ -34,6 +34,7 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import java.util.TimeZone
 import org.asteroidos.sync.R
+import org.asteroidos.sync.shared.*
 import org.asteroidos.sync.ui.SyncTheme
 import org.asteroidos.sync.ui.TabbedPage
 import org.asteroidos.sync.ui.WatchTab
@@ -109,13 +110,13 @@ class WatchScreensTest(private val language: String, private val mode: String) {
     fun time() = page("time")
 
     @Test
-    fun setTime() = page("time", "time-dialog", true) { compose.onNodeWithText(string(R.string.wm_set_by_hand)).performClick() }
+    fun setTime() = page("time", "time-dialog", true) { compose.onNodeWithText(string(Res.string.wm_set_by_hand)).performClick() }
 
     @Test
     fun wifi() = page("wifi")
 
     @Test
-    fun connect() = page("wifi", "wifi-dialog", true) { compose.onNodeWithText(string(R.string.wm_connect_network)).performScrollTo().performClick() }
+    fun connect() = page("wifi", "wifi-dialog", true) { compose.onNodeWithText(string(Res.string.wm_connect_network)).performScrollTo().performClick() }
 
     private fun zones(name: String, fontScale: Float = 1f, tabs: Boolean = false, act: () -> Unit = {}) {
         RuntimeEnvironment.setFontScale(fontScale)
@@ -130,7 +131,7 @@ class WatchScreensTest(private val language: String, private val mode: String) {
         }) {
             val page = @Composable {
                 ZonesScreen(
-                    string(R.string.wm_page_timezone), sampleZones, "America/New_York", true, if (tabs) 104.dp else 16.dp, {}, {},
+                    string(Res.string.wm_page_timezone), sampleZones, "America/New_York", true, if (tabs) 104.dp else 16.dp, {}, {},
                     SAMPLE_NOW, TimeZone.getTimeZone("Europe/Warsaw"),
                 )
             }
@@ -162,7 +163,7 @@ class WatchScreensTest(private val language: String, private val mode: String) {
     }
 
     @Test
-    fun power() = page("power", "power-dialog", true) { compose.onNodeWithText(string(R.string.wm_reboot)).performClick() }
+    fun power() = page("power", "power-dialog", true) { compose.onNodeWithText(string(Res.string.wm_reboot)).performClick() }
 
     @Test
     fun about() = page("about")
@@ -173,7 +174,7 @@ class WatchScreensTest(private val language: String, private val mode: String) {
     }
 
     private fun wallpapers(name: String, state: Wallpapers.State) = draw(name) {
-        PicturesScreen(string(R.string.wm_page_wallpaper), "wallpapers", host.lists["wallpapers"], "system/2", host, 16.dp, {}, onPick = {}) {
+        PicturesScreen(string(Res.string.wm_page_wallpaper), "wallpapers", host.lists["wallpapers"], "system/2", host, 16.dp, {}, onPick = {}) {
             WallpaperSend(state, {}, {}, {})
         }
     }

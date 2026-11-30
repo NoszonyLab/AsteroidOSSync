@@ -30,9 +30,11 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -182,10 +184,13 @@ fun SyncTheme(
         dark -> DarkColors
         else -> LightColors
     }
+    val texts = HostTexts(
+        stringResource(android.R.string.ok), stringResource(R.string.cancel), stringResource(R.string.back), stringResource(R.string.apps),
+        stringResource(R.string.disconnected),
+    )
     MaterialExpressiveTheme(
         colorScheme = colors,
         motionScheme = MotionScheme.expressive(),
         typography = AppTypography,
-        content = content
-    )
+    ) { CompositionLocalProvider(LocalHostTexts provides texts, content = content) }
 }

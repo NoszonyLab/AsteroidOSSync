@@ -43,13 +43,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.stringResource
+import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import org.asteroidos.sync.R
+import org.asteroidos.sync.shared.*
+import org.asteroidos.sync.ui.hostTexts
 import org.asteroidos.sync.ui.LinkRow
 import org.asteroidos.sync.ui.Page
 import org.asteroidos.sync.ui.RoundButton
@@ -114,8 +115,8 @@ fun SettingsScreen(schema: Schema?, bottomSpace: Dp, onPage: (String) -> Unit) =
         rememberPlace(schema != null),
         contentPadding = PaddingValues(16.dp, 24.dp, 16.dp, bottomSpace),
     ) {
-        item("title") { Title(stringResource(R.string.wm_settings)) }
-        if (schema == null) item("loading") { Box(entryMotion().padding(top = 16.dp)) { Note(stringResource(R.string.wm_loading)) } }
+        item("title") { Title(stringResource(Res.string.wm_settings)) }
+        if (schema == null) item("loading") { Box(entryMotion().padding(top = 16.dp)) { Note(stringResource(Res.string.wm_loading)) } }
         shown.forEachIndexed { group, pages ->
             itemsIndexed(pages, { _, page -> "page/" + page.id }) { index, page ->
                 Box(entryMotion().padding(top = if (index == 0) 16.dp else ListItemDefaults.SegmentedGap)) {
@@ -155,7 +156,7 @@ fun SettingsPageScreen(page: Schema.Page, schema: Schema, host: FieldHost, botto
             .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomSpace),
         Arrangement.spacedBy(16.dp),
     ) {
-        RoundButton(SyncIcons.Back, stringResource(R.string.back), onBack, Modifier.size(48.dp))
+        RoundButton(SyncIcons.Back, hostTexts.back, onBack, Modifier.size(48.dp))
         Title(page.title, Modifier.padding(bottom = 8.dp))
         Segments {
             page.fields.forEachIndexed { index, field ->

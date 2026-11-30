@@ -47,6 +47,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.dp
 import org.asteroidos.sync.R
+import org.asteroidos.sync.shared.*
 import org.asteroidos.sync.ui.Move
 import org.asteroidos.sync.ui.ScreenHost
 import org.asteroidos.sync.ui.SyncTheme
@@ -195,7 +196,7 @@ class FieldsTest {
         page("wifi")
         click("Forget a network")
         compose.onAllNodesWithText("Cafe").assertCountIs(0)
-        compose.onNodeWithText(string(R.string.wm_confirm_forget)).assertExists()
+        compose.onNodeWithText(string(Res.string.wm_confirm_forget)).assertExists()
     }
 
     @Test
@@ -223,7 +224,7 @@ class FieldsTest {
         compose.setContent { SyncTheme(dynamic = false) { AppsScreen(packages, PackageState.Idle, AppsActions(remove = { removed += it }), 16.dp) } }
         click("App")
         assertTrue(removed.isEmpty())
-        compose.onNodeWithText(string(R.string.wm_uninstall)).performClick()
+        compose.onNodeWithText(string(Res.string.wm_uninstall)).performClick()
         assertEquals(listOf("a"), removed)
     }
 
@@ -231,7 +232,7 @@ class FieldsTest {
     fun theSystemCannotBeRemoved() {
         compose.setContent { SyncTheme(dynamic = false) { AppsScreen(packages, PackageState.Idle, AppsActions(), 16.dp) } }
         click("System")
-        compose.onAllNodesWithText(string(R.string.wm_uninstall)).assertCountIs(0)
+        compose.onAllNodesWithText(string(Res.string.wm_uninstall)).assertCountIs(0)
     }
 
     @Test
@@ -275,9 +276,9 @@ class FieldsTest {
         }
         compose.onNodeWithText("start").performClick()
         manager.picture.value = Bitmap.createBitmap(20, 20, Bitmap.Config.ARGB_8888)
-        compose.onNodeWithText(string(R.string.wm_crop_title)).assertExists()
+        compose.onNodeWithText(string(Res.string.wm_crop_title)).assertExists()
         // Without the settings there is nothing to set it with
-        compose.onAllNodesWithText(string(R.string.wm_set_wallpaper)).assertCountIs(0)
+        compose.onAllNodesWithText(string(Res.string.wm_set_wallpaper)).assertCountIs(0)
         compose.onNodeWithContentDescription(string(R.string.back)).performClick()
         compose.onNodeWithText("wallpapers").assertExists()
         assertNull(manager.picture.value)
@@ -290,10 +291,10 @@ class FieldsTest {
         compose.setContent { SyncTheme(dynamic = false) { AppsScreen(packages, state, AppsActions(dismiss = { dismissed++ }), 16.dp) } }
         compose.mainClock.autoAdvance = false
         compose.mainClock.advanceTimeBy(2000)
-        compose.onNodeWithText(string(R.string.wm_installing)).assertIsDisplayed()
+        compose.onNodeWithText(string(Res.string.wm_installing)).assertIsDisplayed()
         state = PackageState.Finished(JobResult(1, "install", "ride", "1", true, null, null))
         compose.mainClock.autoAdvance = true
-        compose.onNodeWithText(string(R.string.wm_done)).assertIsDisplayed().performClick()
+        compose.onNodeWithText(string(Res.string.wm_done)).assertIsDisplayed().performClick()
         assertEquals(1, dismissed)
     }
 }

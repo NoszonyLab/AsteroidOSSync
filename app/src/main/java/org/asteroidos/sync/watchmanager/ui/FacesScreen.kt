@@ -39,14 +39,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.res.stringResource
+import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import org.asteroidos.sync.R
+import org.asteroidos.sync.shared.*
+import org.asteroidos.sync.ui.hostTexts
 import org.asteroidos.sync.ui.Fade
 import org.asteroidos.sync.ui.Page
 import org.asteroidos.sync.ui.RoundButton
@@ -85,14 +86,14 @@ fun PicturesScreen(
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column(Modifier.padding(bottom = 12.dp), Arrangement.spacedBy(20.dp)) {
-                if (onBack != null) RoundButton(SyncIcons.Back, stringResource(R.string.back), onBack, Modifier.size(48.dp))
+                if (onBack != null) RoundButton(SyncIcons.Back, hostTexts.back, onBack, Modifier.size(48.dp))
                 Title(title)
                 Chosen(list, items?.find { it.id == selected }, host)
                 extra?.invoke()
             }
         }
         if (items == null || items.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-            Note(stringResource(if (items == null) R.string.wm_loading else R.string.wm_nothing_found))
+            Note(stringResource(if (items == null) Res.string.wm_loading else Res.string.wm_nothing_found))
         }
         items(items.orEmpty(), { it.id }) { item -> PreviewTile(list, item, item.id == selected, enabled, host, entryMotion()) { onPick(item.id) } }
     }
