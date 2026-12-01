@@ -62,6 +62,13 @@ android {
     namespace = "org.asteroidos.sync"
 }
 
+// Releases are installed next to the app they are a fork of
+androidComponents {
+    onVariants(selector().withBuildType("release")) {
+        it.applicationId.set("io.github.noszonylab.asteroidossync")
+    }
+}
+
 dependencies {
     implementation(project(":shared"))
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.jar"))))
