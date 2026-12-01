@@ -103,6 +103,34 @@ class VectorsTest {
     }
 
     @Test
+    fun packets() = each("packets") { vector ->
+        val bytes = vector.hex("bytes")
+        val wanted = vector.getAsJsonArray("packets").map { it.asJsonObject }
+            .map { Triple(it["service"].asInt, it["channel"].asInt, it["value"].asString) }
+        // In pieces of every length
+        for (piece in 1..maxOf(1, bytes.size)) {
+            val reader = PacketReader()
+            val read = mutableListOf<Packet>()
+            var refused = false
+            try {
+                for (at in bytes.indices step piece) {
+                    val part = bytes.copyOfRange(at, minOf(at + piece, bytes.size))
+                    reader.add(part) { read += it }
+                }
+            } catch (_: PacketException) {
+                refused = true
+                assertThrows(PacketException::class.java) { reader.add(byteArrayOf(1, 1, 1, 0, 97)) {} }
+            }
+            assertEquals(vector["refused"].asBoolean, refused)
+            assertEquals(wanted, read.map { Triple(it.service, it.channel, it.value.hex()) })
+        }
+        wanted.forEach { (service, channel, value) ->
+            val written = Packet(service, channel, value.unhex()).bytes()
+            PacketReader().add(written) { assertArrayEquals(written, it.bytes()) }
+        }
+    }
+
+    @Test
     fun anythingElseIsRefusedWithoutMore() {
         val random = Random(1)
         val bodies = vectors.getAsJsonArray("messages").map { it.asJsonObject.hex("message") }.map { it.copyOfRange(Message.HEADER, it.size) }
