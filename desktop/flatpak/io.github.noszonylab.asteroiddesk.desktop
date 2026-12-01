@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Asteroid Desk
+Comment=Manage an AsteroidOS watch
+Comment[pl]=Zarządzanie zegarkiem z AsteroidOS
+Exec=asteroid-desk
+Icon=io.github.noszonylab.asteroiddesk
+Terminal=false
+Categories=Utility;
+StartupWMClass=org-asteroidos-desk-MainKt
