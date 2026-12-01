@@ -1,0 +1,7 @@
+# The watch side in a container: the image of watch/bridge/tests of asteroid-watch-manager, with the opkg of that of watch/packaged
+FROM localhost/wm-pkg-dev AS packaged
+RUN mkdir /opkg && cp --parents -L /usr/bin/opkg $(ldd /usr/bin/opkg | grep -o '/lib/x86_64[^ ]*') /opkg
+FROM localhost/wm-bridge-dev
+COPY --from=packaged /opkg/usr/bin /usr/bin
+COPY --from=packaged /opkg/lib/x86_64-linux-gnu /usr/lib/opkg
+RUN mv /usr/bin/opkg /usr/bin/opkg.real && printf '#!/bin/sh\nLD_LIBRARY_PATH=/usr/lib/opkg exec /usr/bin/opkg.real "$@"\n' > /usr/bin/opkg && chmod 755 /usr/bin/opkg
