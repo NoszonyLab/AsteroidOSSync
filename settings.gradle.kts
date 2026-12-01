@@ -17,3 +17,4 @@ dependencyResolutionManagement {
 rootProject.name = "AsteroidOSSync"
 include(":app")
 include(":shared")
+include(":desktop")
